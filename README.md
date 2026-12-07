@@ -21,11 +21,12 @@ La fiche de route complète est dans [`docs/ROADMAP.md`](docs/ROADMAP.md).
 | 3c | Extraction depuis DBM/BigWigs | **fermée** — les deux sont *All Rights Reserved*, pas GPL |
 | 3d | `Modules/BossTimer/Bridge.lua` — pont runtime DBM/BigWigs | fait |
 | 3e | `tools/bossmod-extract` — data extraite de DBM/BigWigs installés (**locale, non versionnée**) | fait |
-| 4 | Module Swing Timer | fait |
+| 4 | Module Swing Timer | fait (hors retail 12.x : combat log fermé) |
 | 5 | Module CD Tracker | fait, sur les 6 flavors — voir la note ci-dessous |
 | 6 | Module Interrupt Rotation | fait — repose sur la phase 5 |
-| 7 | `Core/Alerts.lua`, alerte Kick, alerte Move (GTFO) | fait |
+| 7 | `Core/Alerts.lua`, alerte Kick, alerte Move (GTFO) | fait (retail 12.x : Kick réduit, Move inactif) |
 | 7b | `tools/wcl-ingest/wcl_alerts.py` (data kick + move) | outil écrit, **data à générer** |
+| 8 | Alerte incantation des élites, son de debuff sur toi (`C_UnitAuras.AddAuraSound`) | fait — pensé pour retail 12.x et Forever |
 
 Livrable atteint : **un addon installable, configurable, avec six modules
 fonctionnels** (Swing Timer, Boss Timer, CD Tracker, rotation d'interrupt,
@@ -77,8 +78,11 @@ data du dépôt (mesurée)  >  data extraite localement  >  pont DBM/BigWigs liv
 
 ## Installation
 
-Copier le dossier dans `Interface/AddOns/MyBossSuite`. Les six `.toc` cohabitent :
-chaque client charge celui qui correspond à son suffixe.
+Copier le dossier dans `Interface/AddOns/MyBossSuite`. Les sept `.toc` cohabitent :
+chaque client charge celui qui correspond à son suffixe. WoW Forever (1.60.x,
+cible de développement actuelle) charge `MyBossSuite_Camelot.toc`
+(Interface 16001, data vanilla) ; à confirmer en jeu par
+`/dump C_AddOns.IsAddOnLoadable("MyBossSuite")`.
 
 ## Commandes
 
@@ -152,6 +156,12 @@ chaque client charge celui qui correspond à son suffixe.
 | `/mbs move data` | zones livrées avec l'addon |
 | `/mbs move add\|remove\|ignore\|unignore <spellId>` | édite la liste personnelle |
 | `/mbs move seuil <pct>` / `apprentissage on\|off` | seuil en % des PV max, mémorisation auto |
+| `/mbs cast [status]` | alerte d'incantation : source d'events, filtres |
+| `/mbs cast tous on\|off` / `boss on\|off` | tous les mobs (défaut : élites) ; alerter aussi pendant un boss |
+| `/mbs cast throttle <s>` | délai entre deux alertes, sauf pour ta cible |
+| `/mbs aura [status\|list]` | sons de debuff enregistrés auprès du client |
+| `/mbs aura add\|remove <spellId>` | ajoute un debuff, ou coupe un debuff livré |
+| `/mbs aura son <fileID\|chemin>` | son joué par le client (défaut : fileID 569200) |
 
 Presets de son : `raidwarning`, `readycheck`, `alarm`, `ping`, `murloc`. Un id de
 SOUNDKIT (`/mbs alert kick son 8959`) ou un chemin de fichier
@@ -190,7 +200,11 @@ Compat → Scheduler → EventBus → Comm → DB → Anchors → Bars → Alert
   encore valide, et une estimation s'affiche grisée et préfixée `~`. Le module
   écoute `SPELL_CAST_SUCCESS`, pas `SPELL_INTERRUPT` : un kick lancé dans le vide
   part quand même en cooldown mais ne génère aucun `SPELL_INTERRUPT`, et écouter
-  le mauvais événement ferait croire le sort encore disponible.
+  le mauvais événement ferait croire le sort encore disponible. Retail 12.x :
+  le combat log est illisible, son propre cast se lit sur
+  `UNIT_SPELLCAST_SUCCEEDED` et un cooldown secret en combat est annoncé à la
+  durée apprise hors combat (corrigée à la sortie de combat). Un sort perdu
+  (changement de spé) est annoncé aux pairs (`CDLOST`).
 * **`Modules/InterruptRotation/InterruptRotation.lua`** — à qui le tour, et
   surtout quand se taire. Le module ne mesure rien : il ordonne ce que le CD
   Tracker sait, et n'existe donc que là où celui-ci tourne. Deux règles le
@@ -236,10 +250,14 @@ Compat → Scheduler → EventBus → Comm → DB → Anchors → Bars → Alert
   `deathTriggers`…), zéro allocation dans le handler de combat log. Phases,
   timers restreints par phase et par difficulté, annonces, compte à rebours,
   cadre boss/phase/chrono/vie, et fin de combat qualifiée : kill, wipe, reset,
-  changement de zone. Format complet dans `Modules/BossTimer/Data/README.md`.
+  changement de zone. Sur retail 12.x, le combat log n'est pas lisible par un
+  addon et la vie des boss est secrète : engage et fin passent par
+  `ENCOUNTER_START`/`ENCOUNTER_END` et les unités `boss1..5`, les triggers
+  `CAST`, `AURA`, `DEATH` et `HEALTH` n'y sont pas évalués (`/mbs boss` le dit).
+  Format complet dans `Modules/BossTimer/Data/README.md`.
 * **`Modules/BossTimer/Bridge.lua`** — le pont vers les boss mods du joueur.
   Aucune data n'y est écrite ni extraite : il pose les callbacks publics de DBM
-  (`DBM_TimerStart`, `DBM_TimerStop`, `DBM_TimerUpdate`, `DBM_TimerPause`,
+  (`DBM_TimerBegin` et son ancien nom `DBM_TimerStart`, `DBM_TimerStop`, `DBM_TimerUpdate`, `DBM_TimerPause`,
   `DBM_SetStage`, `DBM_Pull`, `DBM_Kill`, `DBM_Wipe`) et les messages de
   BigWigs sur `BigWigsLoader` (`BigWigs_StartBar`, `BigWigs_StopBar`,
   `BigWigs_SetStage`, `BigWigs_OnBossEngage`…), et redessine leurs barres sur
@@ -282,7 +300,7 @@ Compat → Scheduler → EventBus → Comm → DB → Anchors → Bars → Alert
   n'inscrit dans chaque `.toc` que le dossier correspondant — aucune data morte
   n'est chargée sur un client qui ne s'en servira pas.
 * **Parry haste : c'est l'unité qui *pare* dont le swing en cours est amputé**,
-  de 40 % de sa durée d'attaque et sans jamais descendre sous 20 % du restant.
+  de 40 % de sa durée d'attaque et sans jamais descendre sous 20 % de cette durée.
   (La roadmap branchait le raccourcissement sur le `sourceGUID` ; c'est le
   `destGUID` d'un `SWING_MISSED`/`PARRY` qui identifie l'unité concernée.)
 * **Sortie de combat du joueur ≠ fin du combat.** `PLAYER_REGEN_ENABLED` tombe
@@ -359,6 +377,37 @@ Compat → Scheduler → EventBus → Comm → DB → Anchors → Bars → Alert
 
 ## Limites assumées
 
+* **Retail 12.x : combat log fermé et valeurs secrètes.** Un addon ne lit plus
+  `COMBAT_LOG_EVENT_UNFILTERED`, et l'incantation, la vie, parfois le GUID d'une
+  unité hors groupe ainsi que les cooldowns en combat sont secrets. Conséquences
+  sur le TOC Mainline : le **Swing Timer** et l'**alerte Move** n'ont plus de
+  source et restent inactifs (`/mbs list` dit pourquoi, le choix du profil est
+  gardé) ; l'**alerte Kick** s'affiche sur toute incantation de la cible ou du
+  focus sous un nom générique, sans savoir si elle est protégée, et n'attend
+  que la disponibilité de ton kick (lue par `isActive`, sans durée restante en
+  combat). Les autres saveurs ne changent pas. `tests/run_retail12.lua` simule
+  ce client.
+* **WoW Forever (1.60.x) : même moteur que retail 12.x, contenu Classic.** Mêmes
+  limites que ci-dessus (combat log interdit, valeurs secrètes), avec la data
+  vanilla et les rangs de sorts Classic. Le premier interrupt lancé en combat est
+  annoncé avec sa recharge de base Classic (Kick et Pummel 10 s, Shield Bash
+  12 s, Counterspell 30 s, Earth Shock 6 s, Feral Charge 15 s), corrigée à la
+  sortie de combat. La synchronisation ne part pas pendant le verrouillage de
+  messagerie (rencontre) : `/mbs boss` l'affiche. `tests/run_retail12.lua
+  --forever` simule ce client.
+  - L'alerte kick affiche le vrai nom du sort et son icône : valeurs secrètes
+    passées telles quelles au FontString et à la Texture, jamais lues.
+  - L'alerte incantation (`castAlert`) prévient quand un élite en combat
+    incante près de toi (cible, plaques). Elle trie sur des données lisibles
+    (classification, niveau, hostilité, combat) et se tait pendant un boss.
+    Les variantes `UNIT_SPELLCAST_*_UNFILTERED` (qui couvrent `softenemy`)
+    sont prises si le client les connaît : absentes du source publié.
+  - Le son de debuff (`auraSound`) est joué par le client
+    (`C_UnitAuras.AddAuraSound`), l'addon ne lit jamais l'aura. Data livrée :
+    Gehennas (Pluie de feu), Lucifron (Domination), Baron Geddon (Bombe
+    vivante, Embrasement de mana pour les porteurs de mana). Enregistrement
+    refusé pendant une restriction : retenté à sa levée.
+
 * **Seuils `HEALTH` en classic** : il n'y a pas d'unité `boss1..5`. Le module
   sonde `target`, `focus`, `mouseover`, les nameplates et les cibles du groupe
   pendant l'engage — la détection est donc structurellement moins fiable qu'en
@@ -429,7 +478,7 @@ Compat → Scheduler → EventBus → Comm → DB → Anchors → Bars → Alert
   pas non plus.
 * **Le CD Tracker ne voit que ceux qui parlent.** Blizzard bloque la lecture du
   cooldown exact d'un autre joueur sans son broadcast (API anti-triche). Un
-  joueur qui ne fait tourner ni MyBossSuite ni (en retail) un addon à
+  joueur qui ne fait tourner ni MyBossSuite ni (en retail < 12.x) un addon à
   LibOpenRaid n'apparaît donc pas du tout — ce qui est la bonne réponse : il
   vaut mieux ne rien afficher que d'inventer. En **classic, LibOpenRaid ne se
   charge pas du tout** (`--don't load if it's not retail` en tête de son
@@ -442,13 +491,17 @@ Compat → Scheduler → EventBus → Comm → DB → Anchors → Bars → Alert
   aujourd'hui — tout ce que tu vois vient de son propriétaire.
 * **La rotation d'interrupt ne voit que ceux qui parlent** — même limite que le
   CD Tracker, dont elle est la lecture ordonnée : un joueur qui ne fait tourner
-  ni MyBossSuite ni (en retail) un addon à LibOpenRaid n'entre pas dans la file.
+  ni MyBossSuite ni (en retail < 12.x) un addon à LibOpenRaid n'entre pas dans
+  la file.
   C'est la bonne réponse : le désigner serait envoyer quelqu'un dont on ne sait
   rien. Elle ne connaît pas non plus la portée ni la ligne de vue du joueur
   désigné, et ne peut donc pas savoir qu'il est hors de portée du caster — c'est
   exactement ce que rattrape le délai de remise en jeu, qui rend la main à tout
   le monde si rien n'est parti. `/mbs rotation delai 0` supprime ce filet, et
-  `/mbs rotation retenue off` supprime la retenue de l'alerte.
+  `/mbs rotation retenue off` supprime la retenue de l'alerte. Sans combat log
+  (retail 12.x), la file avance sur ton propre cast et sur l'annonce d'un kick
+  tout juste lancé par un pair ; un joueur mort ou déconnecté n'est jamais
+  désigné.
 * **Ordre identique sur tous les clients, à une réserve près** : le tri par nom
   est déterministe, mais chaque client ne connaît que les porteurs qui *lui* ont
   parlé. Deux joueurs qui n'ont pas reçu les mêmes annonces peuvent brièvement
@@ -490,9 +543,11 @@ Compat → Scheduler → EventBus → Comm → DB → Anchors → Bars → Alert
 ## Outils
 
 ```bash
-tools/gen-toc.sh            # régénère les 6 .toc (--check en CI)
+tools/gen-toc.sh            # régénère les 7 .toc (--check en CI)
 tools/wcl-ingest/wcl_ingest.py --help    # timings boss (--kind raid|dungeon|world)
 tools/wcl-ingest/wcl_alerts.py --help    # sorts kickables + zones à fuir
+tools/wcl-ingest/wcl_report.py --help    # rapport boss : sorts, cadence, dégâts (md/csv/json, jsonl)
+tools/wcl-ingest/validate_data.py        # contrôle de la data des boss (aussi dans tests/run.sh)
 tools/wa-extract/wa_extract.py count WeakAuras.lua
 tools/bossmod-extract/bossmod_extract.py --install <client>   # data DBM/BigWigs, locale
 ```
@@ -516,6 +571,56 @@ Le `WeakAuras.lua` est dans
 > préférable : pas d'abonnement, et des timings mesurés sur le contenu tel
 > qu'il tourne aujourd'hui.
 
+> **Site WarcraftLogs.** Chaque version du jeu a son site : retail sur
+> `www.warcraftlogs.com`, les versions Classic sur un sous-domaine. Rapports,
+> codes et classements n'y sont pas partagés : un rapport se lit sur le site de
+> son URL. `--site <hôte>` (ou l'URL du rapport collée telle quelle) fait
+> pointer OAuth et l'API dessus ; seul un hôte `*.warcraftlogs.com` est
+> accepté. Sans `--site`, une flavor autre que `retail` affiche un
+> avertissement. Le jeton mis en cache est lié à son site.
+
+> **Cache et hors ligne.** Les trois commandes WCL gardent chaque réponse de
+> l'API dans `.wcl-cache/` (non versionné) : relancer sur les mêmes logs ne
+> coûte aucun point. `--offline` rejoue depuis le cache sans identifiants ni
+> réseau ; `--refresh` relit l'API et réécrit le cache (log encore en cours au
+> premier passage). Le classement (`--encounter`) n'est jamais relu depuis le
+> cache en ligne. Un HTTP 429 (points de l'heure épuisés) ou un 5xx est retenté
+> (`Retry-After` respecté, 4 essais), et le décompte des points s'affiche en
+> fin de passage.
+>
+> **Choix des logs.** `--encounter` prend par défaut `--limit` kills répartis
+> sur la page du classement de vitesse (`--pick spread`) : les premiers rangs
+> sont des kills records qui raccourcissent les timers. `--pick top` rend
+> l'ancien comportement ; `--difficulty` et `--size` filtrent le classement.
+
+* **`wcl-report`** (`wcl_report.py`) — rapport d'analyse d'un boss, en lecture
+  seule : par sort ennemi, casts par log, premier cast (médiane, min, max),
+  cadence, dégâts et nombre de joueurs touchés par log, part de ticks, debuffs,
+  phases WCL où il apparaît. Sorties markdown, CSV ou JSON ; `--jsonl` écrit en
+  plus les événements normalisés (temps depuis le pull, phase, npcId, sort,
+  cible, montant), un par ligne, pour un script ou une analyse avec Claude.
+  **Raid entier** : `--report CODE` sans numéro de combat prend tous les
+  combats de boss du rapport (trash exclu, `--kills-only` pour écarter les
+  wipes) et rend une section par boss.
+  **Analyse de strat** : chaque section liste aussi les combats (kill, wipe,
+  meilleur kill), les morts et leur cause, les coups par kill et par wipe de
+  chaque sort ; `--positions` ajoute le placement (distance au boss des
+  touchés et des autres, écart entre touchés) et le placement du raid sur le
+  meilleur kill : rôles déduits (tank, soin, mêlée, distance), distance au
+  boss, devant / flanc / derrière, carte texte ; puis le placement conseillé :
+  risque mesuré par zone autour du boss, zone retenue par rôle, consignes
+  d'écart, de rotation et de regroupement. Chaque boss s'ouvre sur une
+  section « Strat » au format des guides : résumé, consignes par rôle, sorts
+  par phase (phases déduites de la vie du boss) avec badges, chiffres et
+  parade. `--bundle reports/<CODE>`
+  écrit `rapport.md`, `rapport.json` et `evenements.jsonl` d'un coup. Méthode
+  d'analyse boss par boss avec Claude : `docs/ANALYSE-STRATS.md`. Même syntaxe dans `wcl_alerts`
+  (listes du raid) ; dans `wcl_ingest`, qui écrit un seul boss, elle exige
+  `--encounter` pour choisir lequel.
+* **`validate_data.py`** — contrôle la data des boss au-delà de la syntaxe :
+  champs exigés par chaque trigger, phases référencées, seuils, npcId en double
+  dans un flavor, `BossTimerEncounter` orphelin. Erreur = code 1 ; champ
+  inconnu ou timer en double = avertissement (`--strict` pour échouer).
 * **`wcl-ingest`** — source principale de timings. OAuth client credentials
   (`WCL_CLIENT_ID` / `WCL_CLIENT_SECRET`, à mettre dans un `.env` à la racine du
   dépôt — copie `.env.example` ; le fichier est ignoré par git, et les variables
@@ -533,6 +638,9 @@ Le `WeakAuras.lua` est dans
   main intact : le générateur préfère ne rien dire à dire un chiffre précis et
   faux. Effet de bord utile : un sort présent dans deux phases ne se fait plus
   marquer `variable` par le trou entre les deux.
+  Un timer `castStart` (déclenché au début de l'incantation) reçoit le
+  `time` mesuré moins la durée d'incantation médiane (begincast → cast) ; sans
+  begincast dans les logs, aucun décalage n'est inventé.
   Quand la dispersion du premier cast est forte mais la cadence serrée, il écrit
   `-- TODO phase ?` + `provisional` plutôt que `variable` : c'est la signature
   d'un sort qui attend une phase, et le générateur signale sans deviner laquelle.
@@ -555,7 +663,7 @@ Le `WeakAuras.lua` est dans
 ## Tests
 
 ```bash
-tests/run.sh        # syntaxe + suite headless (4 clients simulés) + ingestion + extraction + .toc
+tests/run.sh        # syntaxe + suite headless (4 clients simulés + retail 12.x + Forever) + ingestion + extraction + .toc
 ```
 
 Prérequis : `lua5.1` (ou `lua`) et `python3` dans le `PATH`.

@@ -26,6 +26,7 @@ sys.path.insert(0, str(ROOT / "tools" / "wcl-ingest"))
 sys.path.insert(0, str(ROOT / "tools" / "wa-extract"))
 
 import lua_table  # noqa: E402
+import wcl_api  # noqa: E402
 import wcl_ingest as wi  # noqa: E402
 
 passed = failed = 0
@@ -210,6 +211,146 @@ try:
 finally:
     tmp.unlink()
 
+
+# ----------------------------------------------------------------------------
+suite("Mesures : seuls PULL / PHASE / CAST portent une cadence")
+
+for trigger in ("AURA", "HEALTH", "EMOTE", "DEATH"):
+    merged_other = wi.merge_timer({"trigger": trigger, "spellId": 5, "variable": True},
+                                  row(5, 9.0, interval=20.0))
+    ok("repeatInterval" not in merged_other and merged_other.get("variable") is True,
+       "trigger %s : ni repeatInterval ni variable reecrits" % trigger)
+cast_timer = wi.merge_timer({"trigger": "CAST", "spellId": 5}, row(5, 9.0, interval=20.0))
+equal(cast_timer.get("repeatInterval"), 20.0, "trigger CAST : la cadence est ecrite")
+
+# ----------------------------------------------------------------------------
+suite("En-tete : l'existant gagne sur les defauts de la CLI")
+
+existing_header = {"name": "Onyxia (edite)", "kind": "dungeon", "flavors": {"vanilla": True}}
+no_kind = wi.parse_args(["--npc-id", "1", "--flavor", "vanilla", "--raid", "R", "--boss", "Onyxia"])
+merged_header = wi.merge_header(no_kind, existing_header)
+equal(merged_header["kind"], "dungeon", "--kind absent : le kind existant est garde")
+equal(merged_header["name"], "Onyxia (edite)", "le nom affiche existant est garde")
+equal(wi.merge_header(no_kind, None)["kind"], "raid", "fichier neuf sans --kind : raid")
+explicit = wi.parse_args(["--npc-id", "1", "--flavor", "vanilla", "--raid", "R", "--boss", "X",
+                          "--kind", "world"])
+equal(wi.merge_header(explicit, existing_header)["kind"], "world", "--kind explicite l'emporte")
+
+# ----------------------------------------------------------------------------
+suite("Emission Lua : chaines, cles, nombres")
+
+equal(wi.lua_value("a\nb\rc\0d\x1fe\"\\"), '"a\\nb\\rc\\000d\\031e\\"\\\\"',
+      "saut de ligne, CR, NUL et controles echappes")
+equal(wi.lua_value({"end": 1, "ok_1": 2, "a-b": 3, "1x": 4}),
+      '{ ["1x"] = 4, ["a-b"] = 3, ["end"] = 1, ok_1 = 2 }',
+      "cle non identifiant ou mot reserve : forme [\"cle\"]")
+equal(wi.lua_number(1e-07), "1e-07", "petit flottant : repr, valide en Lua")
+try:
+    wi.lua_number(float("inf"))
+    ok(False, "inf doit etre refuse")
+except ValueError:
+    ok(True, "inf / nan refuses plutot qu'emis")
+if shutil.which("lua5.1") or shutil.which("lua"):
+    probe = ROOT / "tests" / "_tmp_str.lua"
+    probe.write_text("return " + wi.lua_value({"s": "x\ny\0z", "end": 1}), encoding="utf-8")
+    try:
+        result = subprocess.run([shutil.which("lua5.1") or shutil.which("lua"), "-e",
+                                 "local t = assert(loadfile([[%s]]))(); assert(t.s == 'x\\ny\\0z' and t['end'] == 1)"
+                                 % probe.as_posix()], capture_output=True, text=True)
+        ok(result.returncode == 0, "la table emise se recharge a l'identique en Lua")
+    finally:
+        probe.unlink()
+
+# ----------------------------------------------------------------------------
+suite("Cadence : begincast et cast d'un meme sort ne se melangent pas")
+
+def fake_collect(events):
+    real = (wcl_api.fetch_fight, wi.fetch_casts)
+    wcl_api.fetch_fight = lambda token, code, fight_id: (
+        {"startTime": 0, "endTime": 100000, "name": "T"},
+        {1: {"gameID": NPC_ID, "type": "NPC", "name": "Boss"}}, {})
+    wi.fetch_casts = lambda *a, **k: events
+    try:
+        return wi.collect("t", [("c", 1)], NPC_ID, False, want_phases=False)[0]
+    finally:
+        wcl_api.fetch_fight, wi.fetch_casts = real
+
+events = []
+for start in (10, 40, 70):  # cadence 30 s, incantation 2.5 s
+    events.append({"type": "begincast", "sourceID": 1, "abilityGameID": 7, "timestamp": start * 1000})
+    events.append({"type": "cast", "sourceID": 1, "abilityGameID": 7, "timestamp": start * 1000 + 2500})
+stats = fake_collect(events)
+equal(stats[7]["intervals"], [30.0, 30.0], "intervalles = cadence des casts, pas [2.5, 27.5, ...]")
+equal(stats[7]["firsts"], [12.5], "premier temps = premier cast")
+only_begin = fake_collect([{"type": "begincast", "sourceID": 1, "abilityGameID": 8, "timestamp": 5000}])
+equal(only_begin[8]["firsts"], [5.0], "incantation jamais finie : begincast sert de repli")
+
+# ----------------------------------------------------------------------------
+suite("castStart : le timer vise le debut de l'incantation")
+
+equal(stats[7]["castTimes"], [2.5, 2.5, 2.5], "duree d'incantation mesuree begincast -> cast")
+equal(wi.cast_durations([10.0, 40.0], [12.5, 30.0, 42.0]), [2.5, 2.0],
+      "cast sans begincast proche : non apparie")
+row = wi.summarise({7: dict(stats[7], firsts=[12.5, 12.5])}, min_reports=2)[0]
+equal(row["castTime"], 2.5, "mediane de la duree d'incantation dans la ligne")
+equal(wi.merge_timer({"trigger": "PULL", "spellId": 7, "castStart": True}, row)["time"], 10.0,
+      "timer castStart : time = premier begincast")
+cut = fake_collect([
+    {"type": "begincast", "sourceID": 1, "abilityGameID": 9, "timestamp": 10000},   # coupee
+    {"type": "begincast", "sourceID": 1, "abilityGameID": 9, "timestamp": 40000},
+    {"type": "cast", "sourceID": 1, "abilityGameID": 9, "timestamp": 42500}])
+cut_row = wi.summarise({9: dict(cut[9], firsts=cut[9]["firsts"] * 2,
+                                beginFirsts=cut[9]["beginFirsts"] * 2)}, min_reports=2)[0]
+equal(wi.merge_timer({"trigger": "PULL", "spellId": 9, "castStart": True}, cut_row)["time"], 10.0,
+      "premiere incantation coupee : castStart vise le premier begincast, pas le cast suivant")
+no_begin = dict(row, beginTime=None)
+equal(wi.merge_timer({"trigger": "PULL", "spellId": 7, "castStart": True}, no_begin)["time"], 10.0,
+      "sans begincast mesure en assez de logs : cast - duree d'incantation")
+phase_row = dict(row, phases={2: {"time": 8.0, "timeStdev": 0.0, "repeatInterval": None,
+                                  "intervalStdev": 0.0, "samples": 2}})
+equal(wi.merge_timer({"trigger": "PHASE", "phase": 2, "spellId": 7, "castStart": True},
+                     phase_row)["time"], 5.5,
+      "timer PHASE castStart : mesure de phase - duree d'incantation")
+lines = wi.render_timer({"trigger": "PULL", "spellId": 7, "castStart": True, "time": 10.0}, row, False)
+ok(any("castStart : debut d'incantation, 2.5s" in line for line in lines),
+   "commentaire emis : decalage castStart")
+equal(wi.merge_timer({"trigger": "PULL", "spellId": 7}, row)["time"], 12.5,
+      "timer sans castStart : time = cast")
+equal(wi.merge_timer({"trigger": "PULL", "spellId": 7, "castStart": True},
+                     dict(row, castTime=None))["time"], 12.5,
+      "duree inconnue : pas de decalage invente")
+
+# ----------------------------------------------------------------------------
+suite("Fichier de sortie existant sans ce boss : refus sans --replace")
+
+foreign = ROOT / "tests" / "_tmp_foreign.lua"
+foreign.write_text("ns.BossTimerData[1] = { timers = {} }\n", encoding="utf-8")
+try:
+    equal(wi.read_existing(foreign, NPC_ID), None, "npcId absent : read_existing rend None")
+    ok(wi.has_foreign_content(foreign), "... mais le fichier est signale comme contenu a ne pas ecraser")
+    code = wi.main(["--npc-id", str(NPC_ID), "--flavor", "vanilla", "--raid", "R", "--boss", "B",
+                    "--report", "a:1", "--out", str(foreign)])
+    equal(code, 2, "ecriture refusee sans --replace")
+    ok("BossTimerData[1]" in foreign.read_text(encoding="utf-8"), "... et le fichier est intact")
+finally:
+    foreign.unlink()
+ok(not wi.has_foreign_content(ROOT / "n-existe-pas.lua"), "fichier absent : rien a proteger")
+
+# ----------------------------------------------------------------------------
+suite("Chemin de sortie par defaut ancre sur le depot")
+
+default_out = wi.resolve_out(wi.parse_args(["--npc-id", "1", "--flavor", "vanilla", "--raid", "R", "--boss", "B"]))
+equal(default_out, ROOT / "Modules/BossTimer/Data/vanilla/R/B.lua", "independant du repertoire courant")
+
+# ----------------------------------------------------------------------------
+suite("Valeurs WCL : pas d'injection dans un commentaire Lua, pas d'echappement terminal")
+
+import wcl_api  # noqa: E402
+
+hostile = wi.render_lua(args, header, merged, "Boss\nos.execute('x')\x1b[2J", 7)
+ok(not any(line.startswith("os.execute") for line in hostile.splitlines()),
+   "encounter_name : un saut de ligne n'ouvre pas de code Lua")
+equal(wcl_api.clean_text("a\x1b[31m\nb\x9bc\x7f"), "a[31mbc", "clean_text retire les caracteres de controle")
 
 print(f"\n{passed} ok, {failed} echec(s)")
 sys.exit(0 if failed == 0 else 1)

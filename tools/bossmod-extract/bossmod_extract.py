@@ -34,9 +34,13 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+# Echappement des chaines Lua : le meme que wcl_ingest, a cote du parseur.
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                                "wa-extract"))
 
 import bw_source
 import dbm_source
+from lua_table import lua_string  # noqa: E402
 
 ADDON_NAME = "MyBossSuite_BossModData"
 GLOBAL_TABLE = "MyBossSuiteBossModData"
@@ -85,6 +89,15 @@ _SKIP_DIRS = re.compile(
 _SKIP_FILES = re.compile(r"(localization|locales?)\.", re.I)
 
 
+_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def comment_safe(value) -> str:
+    """Valeur sans caractere de controle : un saut de ligne terminerait le
+    commentaire Lua `--` et le reste de la ligne deviendrait du code."""
+    return _CONTROL_CHARS.sub("", str(value))
+
+
 def content_kind(path: str) -> str:
     if _WORLD.search(path):
         return "world"
@@ -124,11 +137,13 @@ def toc_for(folder: pathlib.Path, flavor: str):
 
 
 def toc_lua_files(toc: pathlib.Path):
-    """Les `.lua` listes par un `.toc`, dans l'ordre, chemins normalises."""
+    """Les `.lua` listes par un `.toc`, dans l'ordre, chemins normalises ;
+    None si le `.toc` est illisible."""
     try:
         lines = toc.read_text(encoding="utf-8", errors="replace").splitlines()
-    except OSError:
-        return []
+    except OSError as exc:
+        print("illisible, ignore : %s (%s)" % (toc, exc), file=sys.stderr)
+        return None
     out = []
     for line in lines:
         if _TOC_COMMENT.match(line):
@@ -139,8 +154,9 @@ def toc_lua_files(toc: pathlib.Path):
     return out
 
 
-def iter_module_files(addons: pathlib.Path, flavor: str):
-    """Les fichiers Lua qui se chargent vraiment sur ce client, addon par addon."""
+def iter_module_files(addons: pathlib.Path, flavor: str, stats=None):
+    """Les fichiers Lua qui se chargent vraiment sur ce client, addon par addon.
+    Un `.toc` illisible est compte dans `stats["illisibles"]`."""
     for folder in sorted(addons.iterdir()):
         if not folder.is_dir() or _SKIP_DIRS.search(folder.name):
             continue
@@ -150,7 +166,12 @@ def iter_module_files(addons: pathlib.Path, flavor: str):
         toc = toc_for(folder, flavor)
         if toc is None:
             continue
-        for entry in toc_lua_files(toc):
+        entries = toc_lua_files(toc)
+        if entries is None:
+            if stats is not None:
+                stats["illisibles"] += 1
+            continue
+        for entry in entries:
             if _SKIP_FILES.search(os.path.basename(entry)):
                 continue
             path = folder / entry
@@ -310,14 +331,17 @@ def merge_boss(primary: dict, other: dict) -> dict:
 
 def collect(addons: pathlib.Path, flavor: str, only_zone=None):
     """{npcId principal: entree fusionnee}, plus les statistiques du passage."""
-    bosses, stats = {}, {"fichiers": 0, "modules": 0, "rejets": 0}
+    bosses, stats = {}, {"fichiers": 0, "modules": 0, "rejets": 0, "illisibles": 0}
 
-    for path in iter_module_files(addons, flavor):
-        stats["fichiers"] += 1
+    for path in iter_module_files(addons, flavor, stats):
         try:
             text = read(path)
-        except OSError:
+        except OSError as exc:
+            # Un boss absent de la data doit pouvoir s'expliquer.
+            stats["illisibles"] += 1
+            print("illisible, ignore : %s (%s)" % (path, exc), file=sys.stderr)
             continue
+        stats["fichiers"] += 1
 
         entry = None
         if "DBM:NewMod" in text:
@@ -359,12 +383,6 @@ def collect(addons: pathlib.Path, flavor: str, only_zone=None):
 # ------------------------------------------------------------------------------
 
 
-def lua_string(value: str) -> str:
-    escaped = value.replace("\\", "\\\\").replace('"', '\\"')
-    escaped = escaped.replace("\n", "\\n").replace("\r", "")
-    return '"%s"' % escaped
-
-
 def lua_number(value) -> str:
     if value is None:
         return "nil"
@@ -383,6 +401,10 @@ def render_timer(timer: dict, indent: str) -> str:
         lines.append("%s    spellId        = %d," % (indent, timer["spell_id"]))
     if timer.get("name"):
         lines.append("%s    name           = %s," % (indent, lua_string(timer["name"])))
+    if trigger == "AURA":
+        # Sans `on`, l'addon retient "boss" : la cible d'une aura de boss mod est
+        # presque toujours un joueur, le timer ne partirait jamais.
+        lines.append('%s    on             = "any",' % indent)
     if timer.get("cast_start") and trigger == "CAST":
         lines.append("%s    castStart      = true," % indent)
     if timer.get("repeat_interval") is not None:
@@ -395,9 +417,10 @@ def render_timer(timer: dict, indent: str) -> str:
 
     comment = []
     if timer.get("from"):
-        comment.append("source %s" % timer["from"])
+        comment.append("source %s" % comment_safe(timer["from"]))
     for field, (source, value) in (timer.get("disagreement") or {}).items():
-        comment.append("%s dit %s = %s" % (source, field, lua_number(value)))
+        comment.append("%s dit %s = %s" % (comment_safe(source), comment_safe(field),
+                                            lua_number(value)))
     head = "%s{" % indent
     if comment:
         head += "   -- %s" % " ; ".join(comment)
@@ -431,9 +454,11 @@ HEADER = """\
 
 def render_boss(npc_id: int, entry: dict, flavor: str) -> str:
     sources = ", ".join(entry.get("sources", [entry["source"]]))
-    files = "\n".join("--   %s" % f
+    sources = comment_safe(sources)
+    files = "\n".join("--   %s" % comment_safe(f)
                       for f in (entry.get("files") or [entry.get("file", "?")]))
-    out = [HEADER.format(name=entry.get("name") or npc_id, sources=sources, files=files)]
+    out = [HEADER.format(name=comment_safe(entry.get("name") or npc_id), sources=sources,
+                         files=files)]
     out.append("local _, ns = ...")
     out.append("")
     out.append("ns.Data[%d] = {" % npc_id)
@@ -450,7 +475,7 @@ def render_boss(npc_id: int, entry: dict, flavor: str) -> str:
     out.append("    flavors     = { %s = true }," % flavor)
     out.append("    zone        = %s," % lua_string(entry.get("zone", "?")))
     out.append("    provisional = true,")
-    out.append('    source      = "%s",' % sources)
+    out.append('    source      = %s,' % lua_string(sources))
 
     phases = entry.get("phases") or []
     if phases:
@@ -511,14 +536,57 @@ Bootstrap.lua
 
 def safe_name(text: str) -> str:
     cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", str(text)).strip("_")
-    return cleaned or "Inconnu"
+    # `.` et `..` (ou toute suite de points) designeraient le dossier courant ou
+    # le parent : la sortie sortirait de --out.
+    if not cleaned or set(cleaned) == {"."}:
+        return "Inconnu"
+    return cleaned
+
+
+class RefusedOutput(Exception):
+    """--out qui n'est pas un dossier de sortie de cet outil."""
+
+
+GENERATED_MARKER = "## X-Generated-By: tools/bossmod-extract"
+
+
+def clean_previous_output(out_dir: pathlib.Path) -> None:
+    """Efface la sortie precedente de l'outil, et seulement elle.
+
+    Un --out vers un dossier AddOns entier ne doit jamais perdre ses .lua : on
+    exige le .toc genere, avec son marqueur, et on ne supprime que ce qu'il
+    liste (plus Bootstrap.lua). Les liens symboliques ne sont pas suivis."""
+    if not out_dir.exists():
+        return
+    if not out_dir.is_dir():
+        raise RefusedOutput("%s n'est pas un dossier." % out_dir)
+    if not any(out_dir.iterdir()):
+        return
+    toc = out_dir / ("%s.toc" % ADDON_NAME)
+    marked = False
+    if toc.is_file() and not toc.is_symlink():
+        marked = GENERATED_MARKER in toc.read_text(encoding="utf-8", errors="replace")
+    if not marked:
+        raise RefusedOutput(
+            "%s n'est pas vide et ne contient pas %s.toc genere par cet outil "
+            "(marqueur X-Generated-By) : rien n'est efface ni ecrit. Choisis un "
+            "dossier vide ou dedie." % (out_dir, ADDON_NAME))
+    base = out_dir.resolve()
+    for entry in ["Bootstrap.lua"] + (toc_lua_files(toc) or []):
+        path = out_dir / entry
+        # Un chemin qui sort du dossier ou traverse un lien ne nous appartient pas.
+        if ".." in pathlib.PurePosixPath(entry).parts or pathlib.PurePosixPath(entry).is_absolute():
+            continue
+        parent = path.parent.resolve()
+        if parent != base and base not in parent.parents:
+            continue
+        if path.is_file() or path.is_symlink():
+            path.unlink()
 
 
 def write_addon(out_dir: pathlib.Path, bosses: dict, flavor: str, stamp: str) -> int:
+    clean_previous_output(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-
-    for stale in out_dir.rglob("*.lua"):
-        stale.unlink()
 
     written = []
     for npc_id in sorted(bosses):
@@ -527,6 +595,12 @@ def write_addon(out_dir: pathlib.Path, bosses: dict, flavor: str, stamp: str) ->
         name = safe_name(entry.get("name") or npc_id)
         relative = "%s/%s_%d.lua" % (zone, name, npc_id)
         target = out_dir / relative
+        # Ceinture : meme avec un nom sain, rien ne s'ecrit hors de --out.
+        base = out_dir.resolve()
+        if base not in target.resolve().parents:
+            print("ignore (chemin hors de la sortie) : %s" % comment_safe(relative),
+                  file=sys.stderr)
+            continue
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(render_boss(npc_id, entry, flavor), encoding="utf-8")
         written.append(relative)
@@ -640,6 +714,8 @@ def main(argv=None) -> int:
 
     print("%d fichier(s) lus, %d module(s) de boss, %d rencontre(s) retenues"
           % (stats["fichiers"], stats["modules"], len(bosses)))
+    if stats["illisibles"]:
+        print("%d fichier(s) illisible(s), ignores (detail sur stderr)" % stats["illisibles"])
     if stats["rejets"]:
         print("%d timer(s) ignores : duree non litterale (calculee a l'execution)"
               % stats["rejets"])
@@ -661,7 +737,11 @@ def main(argv=None) -> int:
         return 1
 
     stamp = __import__("datetime").datetime.now().strftime("%Y%m%d%H%M")
-    count = write_addon(out_dir, bosses, flavor, stamp)
+    try:
+        count = write_addon(out_dir, bosses, flavor, stamp)
+    except RefusedOutput as exc:
+        print(exc, file=sys.stderr)
+        return 2
     print("%d fichier(s) ecrits dans %s" % (count, out_dir))
     print("Active « MyBossSuite — data boss mod » dans la liste des addons, "
           "puis verifie avec /mbs boss list.")

@@ -1,0 +1,54 @@
+# Rapport — Onyxia
+
+- site : classic.warcraftlogs.com
+- sorts listes : vus dans au moins 1 log(s)
+- evenements ecartes : 2 (sans abilityGameID)
+- evenements ecartes : 2 (source absente de masterData)
+- logs analyses : 2
+- duree mediane : 100.0 s
+- logs avec phaseTransitions : 1/2
+
+## Strat (deduite des logs)
+
+- combats : 2 (1 kill(s), 1 wipe(s))
+- tue le plus : Fireball Volley (2)
+- degats subis surtout : Flame Breath (5500/combat)
+- a completer a la main (hors logs) : resistances, objets et PNJ d'evenement, reperes de la salle, butin
+
+- tanks : placement non mesure
+- DPS mele : placement non mesure
+- DPS distance : placement non mesure
+- soigneurs : placement non mesure ; degats de raid : Flame Breath
+
+Phases non deduites : vie du boss inconnue (relancer avec --positions) ou repere suppose (conseil, add).
+
+### Des le pull
+
+- **Flame Breath** [raid] : 2750 par coup, 2.0 joueur(s) touche(s) par combat ou il frappe, 1er cast 12.5 s, puis toutes les 25.0 s.
+- **Fireball Volley** [mortel] : 400 par coup, 1.0 joueur(s) touche(s) par combat ou il frappe, 1.0 debuff(s)/combat, 1er cast 22.5 s, 2 mort(s).
+- **1** : 900 par coup, 1.0 joueur(s) touche(s) par combat ou il frappe.
+
+| spellId | sort | logs | casts/log | 1er cast med | min | max | intervalle med | σ intervalle | degats/log | coups/log | part ticks | joueurs touches/log | debuffs/log | phases WCL | morts causees | coups/kill | coups/wipe | dist. boss touches | dist. boss autres | ecart entre touches | mesures placement | touches par role |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 17086 | Flame Breath | 2 | 4.0 | 12.5 | 12.0 | 13.0 | 25.0 | 0.0 | 5500 | 2.0 | 0.0 | 2.0 | 0.0 | 1,2 | 0 | 2.0 | 2.0 | - | - | - | 0 | unknown:4 |
+| 18435 | Fireball Volley | 2 | 1.0 | 22.5 | 22.0 | 23.0 | - | - | 400 | 1.0 | 1.0 | 1.0 | 1.0 | 1 | 2 | 1.0 | 1.0 | - | - | - | 0 | unknown:2 |
+| 1 | - | 2 | 0.0 | - | - | - | - | - | 900 | 1.0 | 0.0 | 1.0 | 0.0 | 1 | 0 | 1.0 | 1.0 | - | - | - | 0 | unknown:2 |
+
+## Combats
+
+| log | issue | duree s | morts | degats subis | tueur principal |
+|---|---|---|---|---|---|
+| ABC:3 | kill (meilleur) | 100.0 | 1 | 6800 | Fireball Volley |
+| DEF:1 | wipe | 100.0 | 1 | 6800 | Fireball Volley |
+
+## Morts
+
+| log | t s | phase | joueur | sort | source |
+|---|---|---|---|---|---|
+| ABC:3 | 24.0 | 1 | Bob | Fireball Volley | Onyxia |
+| DEF:1 | 25.0 | - | Bob | Fireball Volley | Onyxia |
+
+Logs :
+
+- ABC:3 : Onyxia, 100.0 s, 2 joueurs
+- DEF:1 : Onyxia, 100.0 s, 2 joueurs

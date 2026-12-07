@@ -37,7 +37,7 @@ ns.CDTrackerData["ROGUE"] = {
 | Champ | Role |
 |---|---|
 | `spellId` | id du sort. Un id inconnu du client est ignore sans bruit : `ns.KnowsSpell` filtre, y compris les rangs classic (repli par nom) |
-| `kind` | `interrupt`, `defensive`, `offensive`, `utility` — decide la couleur de la barre, et le filtre de la rotation d'interrupt (phase 6) |
+| `kind` | `interrupt`, `defensive`, `offensive`, `utility` — decide la couleur de la barre, et le filtre de la rotation d'interrupt : un `kind = "interrupt"` y est un interrupt, avec son id de rang 1 (les autres rangs classic sont reconnus par nom) |
 
 La cle est le **jeton de classe** (`ROGUE`, `WARRIOR`...), jamais le nom
 localise.

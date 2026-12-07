@@ -34,6 +34,8 @@ Modules/BossTimer/Bridge.lua
 Modules/BossTimer/Extracted.lua
 Modules/InterruptAlert/InterruptAlert.lua
 Modules/MoveAlert/MoveAlert.lua
+Modules/CastAlert/CastAlert.lua
+Modules/AuraSound/AuraSound.lua
 Modules/CDTracker/CDTracker.lua
 # La rotation apres le CD Tracker : elle n'a de source que lui.
 Modules/InterruptRotation/InterruptRotation.lua

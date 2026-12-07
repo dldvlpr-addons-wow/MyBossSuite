@@ -33,10 +33,14 @@ Comm.received = 0
 --- Le nom d'expediteur d'un message addon est "Nom" ou "Nom-Royaume" : on
 -- compare le nom court. Un homonyme d'un autre royaume passerait pour soi,
 -- c'est un risque assume face a la certitude de l'echo de ses propres messages.
+-- L'expediteur porte le nom brut du personnage : UnitNameUnmodified (12.x,
+-- Forever) le rend, la ou UnitName peut rendre un nom d'affichage modifie.
+local PlayerNameOf = _G.UnitNameUnmodified or UnitName
+
 function ns.IsOwnName(name)
     if not name then return false end
     local short = name:match("^([^%-]+)") or name
-    return short == UnitName("player")
+    return short == PlayerNameOf("player")
 end
 
 --------------------------------------------------------------------------------
@@ -57,9 +61,47 @@ function Comm:Send(msgType, ...)
     end
     if #message > MAX_LEN then return false end
 
-    local ok = pcall(ns.SendAddonMessage, PREFIX, message, channel)
-    if ok then self.sent = self.sent + 1 end
-    return ok and true or false
+    return self:Transmit(message, channel, true)
+end
+
+-- Enum.SendAddonMessageResult (retail) : 0 succes, 3 et 8 throttle, 11
+-- verrouillage en rencontre / donjon. Les anciens clients ne rendent rien.
+local RESULT_THROTTLED = { [3] = true, [8] = true }
+local RETRY_DELAY = 1
+
+--- Envoi effectif. Un message refuse pour throttle est retente une fois ; tout
+-- autre refus est perdu, et le dernier code reste lisible (`lastResult`) pour
+-- que /mbs l'affiche au lieu de laisser croire que la sync passe.
+local InChatMessagingLockdown = C_ChatInfo and C_ChatInfo.InChatMessagingLockdown
+
+function Comm:Transmit(message, channel, retry)
+    -- Verrouillage de messagerie (rencontre, cle : WoW Forever et retail 12.x) :
+    -- le client refuserait (code 11). Pas de file : le verrou tombe avec la
+    -- rencontre, et son etat n'a alors plus de valeur.
+    if InChatMessagingLockdown and InChatMessagingLockdown() then
+        self.lastResult = "verrouillage"
+        self.refused = (self.refused or 0) + 1
+        self.lastRefused = "verrouillage"
+        return false
+    end
+    local ok, result = pcall(ns.SendAddonMessage, PREFIX, message, channel)
+    local success = ok and (result == nil or result == true or result == 0)
+    if ok then self.lastResult = result else self.lastResult = "erreur" end
+    if success then
+        self.sent = self.sent + 1
+        return true
+    end
+    -- Garde le dernier refus : un envoi reussi ensuite ne doit pas l'effacer.
+    self.refused = (self.refused or 0) + 1
+    self.lastRefused = self.lastResult
+    if retry and ok and RESULT_THROTTLED[result] then
+        ns.Timer.After(RETRY_DELAY, function()
+            -- Le groupe a pu changer entre-temps : canal relu.
+            local current = ns.GetGroupChannel()
+            if current then self:Transmit(message, current, false) end
+        end)
+    end
+    return false
 end
 
 --------------------------------------------------------------------------------
@@ -84,8 +126,16 @@ local function Split(message)
     return fields
 end
 
-function Comm:Receive(prefix, message, _, sender)
+-- Seuls les canaux de groupe font foi : un chuchotement ou un canal de guilde
+-- viendrait de quelqu'un hors du groupe, qui n'a pas a piloter un pull ou un
+-- kill.
+local GROUP_CHANNELS = { PARTY = true, RAID = true, INSTANCE_CHAT = true }
+
+function Comm:Receive(prefix, message, channel, sender)
+    -- Charge secrete (verrouillage de messagerie) : illisible, ignoree.
+    if ns.IsSecret(prefix) or ns.IsSecret(message) or ns.IsSecret(sender) then return end
     if prefix ~= PREFIX or type(message) ~= "string" then return end
+    if not GROUP_CHANNELS[channel] then return end
     if ns.IsOwnName(sender) then return end
 
     local fields = Split(message)
@@ -101,8 +151,26 @@ end
 -- Init
 --------------------------------------------------------------------------------
 
+-- Prefixe refuse (limite atteinte) : CHAT_MSG_ADDON n'arrivera jamais. Le
+-- statut doit le dire. Retail rend un Enum (0 = succes), les anciens clients
+-- un booleen ou rien.
+Comm.prefixOk = false
 if ns.RegisterAddonMessagePrefix then
-    pcall(ns.RegisterAddonMessagePrefix, PREFIX)
+    local ok, result = pcall(ns.RegisterAddonMessagePrefix, PREFIX)
+    Comm.prefixOk = ok and (result == nil or result == true or result == 0)
+end
+
+--- Ligne d'etat commune aux statuts qui dependent de la synchronisation.
+function Comm:StatusText()
+    local parts = { ("envoyes %d / recus %d"):format(self.sent, self.received) }
+    if not self.prefixOk then
+        parts[#parts + 1] = "|cffff5555prefixe refuse par le client|r"
+    end
+    if self.refused and self.refused > 0 then
+        parts[#parts + 1] = ("|cffff5555%d envoi(s) refuse(s), dernier code %s|r")
+            :format(self.refused, tostring(self.lastRefused))
+    end
+    return table.concat(parts, "   ")
 end
 
 ns.EventBus:RegisterEvent("CHAT_MSG_ADDON", function(_, prefix, message, channel, sender)

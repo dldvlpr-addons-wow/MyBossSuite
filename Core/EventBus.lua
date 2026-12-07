@@ -27,11 +27,16 @@ ns.EventBus = EventBus
 
 local REPORT_INTERVAL = 60
 local lastReport = {}   -- [fn] = GetTime() du dernier rapport
+EventBus.errorCount = 0
 
 local function Report(fn, err)
+    EventBus.errorCount = EventBus.errorCount + 1
     local now = GetTime()
     local last = lastReport[fn]
     if last and now - last < REPORT_INTERVAL then return end
+    -- Premier rapport de ce handler : aussi dans le chat. Sans BugSack ni
+    -- scriptErrors, l'error handler du client ne montre rien.
+    if not last then ns.Print("erreur dans un handler : " .. tostring(err)) end
     lastReport[fn] = now
     local handler = _G.geterrorhandler and geterrorhandler()
     if handler then
@@ -84,6 +89,11 @@ end)
 function EventBus:RegisterEvent(event, fn)
     local list = handlers[event]
     if not list then
+        -- Combat log restreint (retail 12.x) : jamais de sonde RegisterEvent
+        -- dessus, l'appelant sait par le retour que la source manque.
+        if event == "COMBAT_LOG_EVENT_UNFILTERED" and not ns.has.combatLog then
+            return false
+        end
         if not ns.EventExists(event) then
             ns.Debug("event inconnu sur ce client:", event)
             return false

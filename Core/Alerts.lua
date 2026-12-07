@@ -296,7 +296,9 @@ function Alerts:Show(key, opts)
         display.text:SetText(opts.text or Value(config, "text"))
         display.text:SetTextColor(color[1], color[2], color[3])
 
-        if opts.subtitle and opts.subtitle ~= "" then
+        -- Sous-titre secret (nom de sort d'une unite hostile, retail 12.x et
+        -- Forever) : le comparer leverait une erreur, le FontString l'affiche.
+        if opts.subtitle and (ns.IsSecret(opts.subtitle) or opts.subtitle ~= "") then
             display.subtitle:SetText(opts.subtitle)
             display.subtitle:Show()
         else

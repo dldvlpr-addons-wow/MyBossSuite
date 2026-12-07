@@ -63,6 +63,10 @@ def health_curve(events, actors, npc_id: int, pull: float):
         target = actors.get(event.get("targetID"))
         if target is None or (npc_id is not None and target.get("gameID") != npc_id):
             continue
+        # Les ressources portees sont celles de `resourceActor` : 1 = la source
+        # (un joueur), 2 = la cible. Seule la cible donne la vie du boss.
+        if event.get("resourceActor") not in (None, 2):
+            continue
         current, maximum = event.get("hitPoints"), event.get("maxHitPoints")
         if current is None or not maximum:
             continue

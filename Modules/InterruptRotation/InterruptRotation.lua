@@ -37,6 +37,7 @@ local ShortName    = ns.ShortName
 -- kick manque. C'est le compromis central du module.
 local DEFAULT_HANDOFF = 1.2
 
+local HOLD_STALE   = 0.5
 local MAX_LINES    = 5
 local LIST_REFRESH = 0.25
 
@@ -69,18 +70,42 @@ local COLOR_TURN  = "|cffffd100"
 -- premiere demande, parce que le fichier de data peut se charger apres celui-ci.
 
 local interruptIds
+local interruptByName
 
+-- `ns.InterruptSpells` ne liste que des ids de rang 1, et la data du CD Tracker
+-- peut en ajouter (`kind = "interrupt"`) : un kick declare la-bas est un
+-- interrupt ici aussi.
 function M:InterruptIds()
     if interruptIds then return interruptIds end
-    interruptIds = {}
+    interruptIds, interruptByName = {}, {}
+    local function add(spellId)
+        interruptIds[spellId] = true
+        local name = ns.GetSpellName(spellId)
+        if name and not interruptByName[name] then interruptByName[name] = spellId end
+    end
     for _, list in pairs(ns.InterruptSpells or {}) do
-        for i = 1, #list do interruptIds[list[i]] = true end
+        for i = 1, #list do add(list[i]) end
+    end
+    for _, list in pairs(ns.CDTrackerData or {}) do
+        for i = 1, #list do
+            if list[i].kind == "interrupt" and list[i].spellId then add(list[i].spellId) end
+        end
     end
     return interruptIds
 end
 
 function M:IsInterrupt(spellId)
     return spellId ~= nil and self:InterruptIds()[spellId] == true
+end
+
+--- Id de rang 1 d'un interrupt lance, ou nil si ce n'en est pas un. Classic :
+-- un sort a un id par rang (Kick rang 5 = 11297), la table n'a que le rang 1 ;
+-- on compare donc par NOM quand l'id exact ne correspond pas.
+function M:NormalizeInterrupt(spellId, spellName)
+    if not spellId then return nil end
+    if self:InterruptIds()[spellId] then return spellId end
+    spellName = spellName or ns.GetSpellName(spellId)
+    return spellName and interruptByName[spellName] or nil
 end
 
 --- Un sort d'interruption sert parfois aussi de sort de degats (le Choc de
@@ -149,18 +174,19 @@ function M:Carriers()
     local me = UnitFullName("player")
     local seen = {}
 
-    local function add(unit)
+    -- `token` : l'unite WoW du porteur, pour lire s'il est mort ou deconnecte.
+    local function add(unit, token)
         if not unit or seen[unit] then return end
         seen[unit] = true
         local spells = self:InterruptSpellsOf(tracker, unit)
         if spells then
-            carriers[#carriers + 1] = { unit = unit, spells = spells, isMe = (unit == me) }
+            carriers[#carriers + 1] = { unit = unit, token = token, spells = spells, isMe = (unit == me) }
         end
     end
 
-    add(me)
+    add(me, "player")
     local prefix, count = ns.GroupUnitPrefix()
-    for i = 1, count do add(UnitFullName(prefix .. i)) end
+    for i = 1, count do add(UnitFullName(prefix .. i), prefix .. i) end
 
     table.sort(carriers, function(a, b) return a.unit < b.unit end)
     return carriers
@@ -178,7 +204,12 @@ function M:Refresh(tracker, entry)
         if not best or remaining < best then best = remaining end
     end
     entry.remaining = best or 0
-    entry.ready = entry.remaining <= 0
+    -- Un mort ou un deconnecte ne kickera pas : jamais designe, meme si son
+    -- dernier cooldown annonce est revenu.
+    local token = entry.token
+    entry.unavailable = token ~= nil and (UnitIsDeadOrGhost(token)
+        or (_G.UnitIsConnected ~= nil and UnitIsConnected(token) == false)) or false
+    entry.ready = entry.remaining <= 0 and not entry.unavailable
     return entry
 end
 
@@ -233,7 +264,9 @@ function M:Designated()
     for i = 0, count - 1 do
         local entry = self:Refresh(tracker, list[((start + i) % count) + 1])
         if entry.ready then return entry, entry end
-        if not soonest or entry.remaining < soonest.remaining then soonest = entry end
+        if not entry.unavailable and (not soonest or entry.remaining < soonest.remaining) then
+            soonest = entry
+        end
     end
     return nil, soonest
 end
@@ -244,6 +277,11 @@ end
 function M:IsActive()
     local config = self:GetConfig()
     if not config then return false end
+    -- Qui n'annonce pas ses cooldowns est invisible des autres : il ne peut pas
+    -- faire partie de leur rotation, donc pas de la sienne.
+    local tracker = self:Tracker()
+    local trackerConfig = tracker and tracker:GetConfig()
+    if trackerConfig and trackerConfig.broadcast == false then return false end
     local list = self:Carriers()
     local minimum = math.max(2, tonumber(config.minPlayers) or 2)
     if #list < minimum then return false end
@@ -280,10 +318,14 @@ function M:Holder(castKey)
 
     local now = GetTime()
     local hold = self.hold
-    if not hold or hold.key ~= castKey then
+    -- L'alerte reevalue plusieurs fois par seconde pendant une incantation :
+    -- un silence plus long que HOLD_STALE veut dire que la retenue precedente
+    -- est finie, meme si la cle (unite|sort) est la meme.
+    if not hold or hold.key ~= castKey or now - hold.seen > HOLD_STALE then
         hold = { key = castKey, since = now }
         self.hold = hold
     end
+    hold.seen = now
 
     local handoff = tonumber(config.handoff) or DEFAULT_HANDOFF
     if handoff > 0 and now - hold.since >= handoff then return nil end
@@ -336,15 +378,35 @@ function M:RebuildGuidMap()
 end
 
 local function OnCombatLog()
-    local _, sub, _, srcGUID, _, _, _, _, _, _, _, spellId = CombatLogGetCurrentEventInfo()
+    local _, sub, _, srcGUID, _, _, _, _, _, _, _, spellId, spellName = CombatLogGetCurrentEventInfo()
     if sub ~= "SPELL_CAST_SUCCESS" then return end
 
     local names = M.guidNames
     local unit = names and names[srcGUID]
     if not unit then return end
-    if not M:IsInterrupt(spellId) then return end
+    -- Normalise sur l'id de rang 1 : c'est celui que le CD Tracker connait.
+    local interruptId = M:NormalizeInterrupt(spellId, spellName)
+    if not interruptId then return end
 
-    M:NoteCast(unit, spellId)
+    M:NoteCast(unit, interruptId)
+end
+
+--- Retail 12.x, combat log illisible : son propre interrupt se lit sur
+-- UNIT_SPELLCAST_SUCCEEDED (spellId lisible pour "player").
+function M:UNIT_SPELLCAST_SUCCEEDED(_, unit, _, spellId)
+    if ns.IsSecret(unit) or unit ~= "player" then return end
+    if ns.IsSecret(spellId) or type(spellId) ~= "number" then return end
+    local interruptId = self:NormalizeInterrupt(spellId)
+    if not interruptId then return end
+    local me = UnitFullName("player")
+    if me then self:NoteCast(me, interruptId) end
+end
+
+--- Sans combat log, le kick d'un pair se lit sur son annonce (CD Tracker) :
+-- c'est lui qui juge si l'annonce est fraiche (un vrai cast, pas une
+-- re-annonce en cours de recharge).
+function M:OnPeerCast(sender, spellId)
+    if self:IsInterrupt(spellId) then self:NoteCast(sender, spellId) end
 end
 
 --------------------------------------------------------------------------------
@@ -403,7 +465,9 @@ local function LineText(entry, designated)
     local color = isTurn and COLOR_TURN or (entry.ready and COLOR_READY or COLOR_WAIT)
     -- Arrondi vers le haut : afficher « 0s » pour un kick qui n'est pas encore
     -- revenu ferait passer la file pour cassee.
-    local state = entry.ready and "pret" or ("%ds"):format(math.ceil(entry.remaining))
+    local state = entry.ready and "pret"
+        or (entry.unavailable and "absent")
+        or ("%ds"):format(math.ceil(entry.remaining))
     return ("%s%s %s|r  %s%s|r"):format(
         color, isTurn and ">" or " ", ShortName(entry.unit),
         entry.ready and COLOR_READY or COLOR_WAIT, state)
@@ -571,7 +635,8 @@ function M:ListLines()
         out[#out + 1] = ("%s%d. %-14s %s|r  |cffaaaaaa%s|r"):format(
             (designated and entry.unit == designated.unit) and COLOR_TURN or COLOR_WAIT,
             i, ShortName(entry.unit),
-            entry.ready and "pret" or ("%.1fs"):format(entry.remaining),
+            entry.ready and "pret" or (entry.unavailable and "absent")
+                or ("%.1fs"):format(entry.remaining),
             SpellNames(entry))
     end
     return out
@@ -593,6 +658,8 @@ function M:GROUP_ROSTER_UPDATE()
 end
 
 function M:PLAYER_ENTERING_WORLD()
+    -- Les noms de sorts ne sont pas toujours dans le cache client au chargement.
+    interruptIds, interruptByName = nil, nil
     self:RebuildGuidMap()
     self:InvalidateCarriers()
     self:UpdateVisibility()
@@ -620,7 +687,12 @@ function M:OnEnable()
     self:RebuildGuidMap()
     self:InvalidateCarriers()
 
-    self:RegisterRawEvent("COMBAT_LOG_EVENT_UNFILTERED", OnCombatLog)
+    if ns.has.combatLog then
+        self:RegisterRawEvent("COMBAT_LOG_EVENT_UNFILTERED", OnCombatLog)
+    else
+        self:RegisterEvent("UNIT_SPELLCAST_SUCCEEDED")
+        self:RegisterMessage("CD_PEER_CAST", "OnPeerCast")
+    end
     self:RegisterEvent("GROUP_ROSTER_UPDATE")
     self:RegisterEvent("PLAYER_ENTERING_WORLD")
     self:RegisterEvent("PLAYER_REGEN_DISABLED")

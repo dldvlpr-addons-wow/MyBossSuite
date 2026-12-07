@@ -46,6 +46,7 @@ Exemples :
 from __future__ import annotations
 
 import argparse
+import math
 import re
 import statistics
 import sys
@@ -54,6 +55,8 @@ from collections import defaultdict
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+# Chemins par defaut ancres sur le depot, pas sur le repertoire courant.
+REPO_ROOT = Path(__file__).resolve().parents[2]
 # lua_table sait relire un litteral Lua sans interpreteur : c'est ce qui permet
 # de rouvrir un fichier de data pour le fusionner au lieu de l'ecraser.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "wa-extract"))
@@ -62,19 +65,26 @@ import lua_table  # noqa: E402
 import wcl_phases  # noqa: E402
 from wcl_api import (  # noqa: E402
     DEFAULT_REDIRECT_PORT,
+    DEFAULT_SITE,
+    site_hint,
     FLAVORS,
     SCOPES,
     TOKEN_CACHE_NAME,
     WCLError,
+    add_source_arguments,
     authenticate,
-    discover_reports,
+    clean_text,
+    connect,
     fetch_events,
     fetch_current_user,
-    fetch_fight,
     fetch_fights,
+    iter_fights,
+    matches_npc,
     fetch_phase_transitions,
     load_credentials,
     parse_report_arg,
+    rate_limit_line,
+    resolve_reports,
     token_scopes,
 )
 
@@ -97,6 +107,9 @@ PHASE_INTERVAL_STDEV = 1.5
 # suspectee dans le commentaire. En dessous, on dit juste qu'il y a un doute.
 PHASE_HINT_SHARE = 0.6
 
+# Au-dela, un begincast et le cast qui suit ne sont pas la meme incantation.
+MAX_CAST_TIME = 10.0
+
 
 def fetch_casts(token: str, code: str, fight_id: int, start: float, end: float):
     return fetch_events(token, code, fight_id, start, end, "Casts", "Enemies")
@@ -113,9 +126,15 @@ def fetch_boss_damage(token: str, code: str, fight_id: int, start: float, end: f
     expression = " or ".join("target.id = %d" % actor_id for actor_id in sorted(target_ids))
     try:
         return fetch_events(token, code, fight_id, start, end, "DamageDone", "Friendlies",
-                            expression or None)
-    except WCLError:
-        return fetch_events(token, code, fight_id, start, end, "DamageDone", "Friendlies")
+                            expression or None, include_resources=True)
+    except WCLError as exc:
+        if not expression:
+            raise
+        # Repli lourd (degats du raid entier) : il se dit, il ne se fait pas en douce.
+        print(f"  ! {code}:{fight_id} : requete filtree en echec ({exc}), "
+              "repli sur les degats non filtres (plus lourd)", file=sys.stderr)
+        return fetch_events(token, code, fight_id, start, end, "DamageDone", "Friendlies",
+                            include_resources=True)
 
 
 def needs_health_curve(phases) -> bool:
@@ -136,8 +155,21 @@ def deltas(times):
     return [round(b - a, 2) for a, b in zip(times, times[1:]) if 1.0 < (b - a) < 600.0]
 
 
+def cast_durations(begun, casts):
+    """Durees d'incantation : chaque cast apparie au dernier begincast qui le
+    precede de moins de MAX_CAST_TIME secondes, chacun servant une fois."""
+    out, pending = [], sorted(begun)
+    for cast in sorted(casts):
+        candidates = [t for t in pending if 0 <= cast - t <= MAX_CAST_TIME]
+        if candidates:
+            start = candidates[-1]
+            pending.remove(start)
+            out.append(round(cast - start, 2))
+    return out
+
+
 def new_stat():
-    return {"firsts": [], "intervals": [],
+    return {"firsts": [], "intervals": [], "name": None, "castTimes": [], "beginFirsts": [],
             "phases": defaultdict(lambda: {"firsts": [], "intervals": []})}
 
 
@@ -153,33 +185,44 @@ def collect(token: str, reports, npc_id: int | None, verbose: bool,
     phases = phases or []
     stats = defaultdict(new_stat)
     phase_report = {"transitions": defaultdict(list), "situated": defaultdict(int),
-                    "curve": 0, "asked": 0}
+                    "curve": 0, "asked": 0,
+                    # Evenements ecartes, par raison : la donnee trouee se voit.
+                    "dropped": defaultdict(int)}
     used = 0
 
-    for code, fight_id in reports:
-        try:
-            fight, actors, _ = fetch_fight(token, code, fight_id)
-            events = fetch_casts(token, code, fight_id, float(fight["startTime"]),
-                                 float(fight["endTime"]))
-        except (WCLError, urllib.error.URLError) as exc:
-            print(f"  ! {code}:{fight_id} ignore ({exc})", file=sys.stderr)
-            continue
+    def casts(code, fight_id, start, end):
+        return fetch_casts(token, code, fight_id, start, end)
 
+    for code, fight_id, fight, actors, abilities, events in iter_fights(token, reports, casts):
         pull = float(fight["startTime"])
         by_ability = defaultdict(list)
+        # begincast et cast d'un meme sort dans une seule liste donnaient des
+        # deltas qui alternent duree d'incantation / cadence. Les cadences se
+        # calculent sur `cast` seul ; `begincast` ne sert qu'aux sorts dont aucun
+        # cast n'est venu (incantation interrompue).
+        begun = defaultdict(list)
 
         for event in events:
             if event.get("type") not in ("cast", "begincast"):
                 continue
             source = actors.get(event.get("sourceID"))
             if source is None:
+                phase_report["dropped"]["source absente de masterData"] += 1
                 continue
-            if npc_id is not None and source.get("gameID") != npc_id:
+            if not matches_npc(source, npc_id):
                 continue
             ability = event.get("abilityGameID")
             if ability is None:
+                phase_report["dropped"]["sans abilityGameID"] += 1
                 continue
-            by_ability[ability].append((float(event["timestamp"]) - pull) / 1000.0)
+            target = by_ability if event["type"] == "cast" else begun
+            target[ability].append((float(event["timestamp"]) - pull) / 1000.0)
+        # Duree d'incantation mesuree avant le repli : un timer `castStart`
+        # se declenche au debut de l'incantation, pas a sa fin.
+        durations = {ability: cast_durations(times, by_ability.get(ability, []))
+                     for ability, times in begun.items()}
+        for ability, times in begun.items():
+            by_ability.setdefault(ability, times)
 
         if not by_ability:
             # Sans le detail, ce message est un cul-de-sac : il ne dit pas si le
@@ -201,7 +244,8 @@ def collect(token: str, reports, npc_id: int | None, verbose: bool,
             # Le combat lui-meme situe le probleme : un nom et un encounterID
             # disent tout de suite si le fightID designe le bon pull.
             print("      combat : %s (encounterID %s), %d evenement(s) recus"
-                  % (fight.get("name") or "?", fight.get("encounterID"), len(events)),
+                  % (clean_text(fight.get("name") or "?"), clean_text(fight.get("encounterID")),
+                     len(events)),
                   file=sys.stderr)
             if not events:
                 # Distinction qui compte : zero evenement sur un combat de boss
@@ -210,10 +254,11 @@ def collect(token: str, reports, npc_id: int | None, verbose: bool,
                 print("      Le rapport n'a rendu AUCUN evenement. Ce n'est pas un "
                       "probleme de --npc-id : soit le fightID ne designe aucun "
                       "combat reel, soit le rapport (archive) ne sert pas encore "
-                      "son contenu a l'API.", file=sys.stderr)
+                      "son contenu a l'API. Cette reponse vide est en cache : "
+                      "relance avec --refresh une fois l'archive servie.", file=sys.stderr)
             elif seen:
                 detail = ", ".join(
-                    "%s (npcId %s, %d casts)" % (name, game_id, count)
+                    "%s (npcId %s, %d casts)" % (clean_text(name), clean_text(game_id), count)
                     for (game_id, name), count in sorted(seen.items(), key=lambda kv: -kv[1])[:8])
                 print("      NPC ayant caste dans ce combat : %s" % detail, file=sys.stderr)
                 if npc_id is not None:
@@ -229,6 +274,12 @@ def collect(token: str, reports, npc_id: int | None, verbose: bool,
         for ability, times in by_ability.items():
             times.sort()
             entry = stats[ability]
+            entry["name"] = entry["name"] or abilities.get(ability)
+            entry["castTimes"].extend(durations.get(ability, []))
+            if begun.get(ability):
+                # Premier DEBUT d'incantation, meme interrompue : la vraie
+                # echeance d'un timer castStart.
+                entry["beginFirsts"].append(min(begun[ability]))
             entry["firsts"].append(times[0])
             entry["intervals"].extend(deltas(times))
 
@@ -244,7 +295,7 @@ def collect(token: str, reports, npc_id: int | None, verbose: bool,
 
         if verbose:
             situated = ", ".join(str(index) for index in sorted(bounds)) or "aucune"
-            print(f"  + {code}:{fight_id} — {len(by_ability)} sort(s), pull {fight['name']}"
+            print(f"  + {code}:{fight_id} — {len(by_ability)} sort(s), pull {clean_text(fight['name'])}"
                   f" ; phases situees : {situated}")
 
     return stats, used, phase_report
@@ -273,7 +324,7 @@ def situate_phases(token, code, fight_id, fight, actors, npc_id, phases,
         # Sans npcId on ne sait pas qui filtrer : mieux vaut ne pas filtrer du
         # tout que d'enumerer tous les acteurs du rapport dans l'expression.
         target_ids = [actor_id for actor_id, actor in actors.items()
-                      if actor.get("gameID") == npc_id] if npc_id is not None else []
+                      if matches_npc(actor, npc_id)] if npc_id is not None else []
         try:
             damage = fetch_boss_damage(token, code, fight_id, pull,
                                        float(fight["endTime"]), target_ids)
@@ -349,6 +400,12 @@ def summarise(stats, min_reports: int):
             continue
         row = measure(firsts, entry["intervals"])
         row["spellId"] = ability
+        row["name"] = entry.get("name")
+        cast_times = entry.get("castTimes") or []
+        row["castTime"] = round(statistics.median(cast_times), 2) if cast_times else None
+        begin_firsts = entry.get("beginFirsts") or []
+        row["beginTime"] = (round(statistics.median(begin_firsts), 1)
+                            if len(begin_firsts) >= min_reports else None)
 
         row["phases"] = {
             index: measure(data["firsts"], data["intervals"])
@@ -414,15 +471,37 @@ def lua_array(table):
 
 
 def lua_number(value):
+    if isinstance(value, float) and not math.isfinite(value):
+        raise ValueError("nombre Lua non serialisable : %r" % (value,))
     if isinstance(value, float) and value == int(value):
         return str(int(value))
-    return ("%g" % value) if isinstance(value, float) else str(value)
+    return repr(value)
 
 
 def ordered_keys(table, order):
     """Cles de `table` : celles de `order` d'abord, le reste trie derriere."""
     keys = [key for key in order if key in table]
-    return keys + sorted(key for key in table if key not in order)
+    # Cles mixtes (`{ 1, x = 1 }`) : int et str ne se comparent pas en Python 3.
+    return keys + sorted((key for key in table if key not in order),
+                         key=lambda key: (isinstance(key, str), str(key) if isinstance(key, str) else key))
+
+
+LUA_IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+LUA_RESERVED = frozenset((
+    "and", "break", "do", "else", "elseif", "end", "false", "for", "function",
+    "goto", "if", "in", "local", "nil", "not", "or", "repeat", "return", "then",
+    "true", "until", "while",
+))
+# Une seule definition de l'echappement, partagee avec bossmod_extract.
+lua_string = lua_table.lua_string
+
+
+def lua_key(key) -> str:
+    if not isinstance(key, str):
+        return "[%s]" % lua_number(key)
+    if LUA_IDENTIFIER.match(key) and key not in LUA_RESERVED:
+        return key
+    return "[%s]" % lua_string(key)
 
 
 def lua_value(value, order=()):
@@ -431,7 +510,7 @@ def lua_value(value, order=()):
     if isinstance(value, (int, float)):
         return lua_number(value)
     if isinstance(value, str):
-        return '"%s"' % value.replace("\\", "\\\\").replace('"', '\\"')
+        return lua_string(value)
     if value is None:
         return "nil"
     if isinstance(value, dict):
@@ -440,8 +519,7 @@ def lua_value(value, order=()):
             return "{ %s }" % ", ".join(lua_value(item, order) for item in items)
         parts = []
         for key in ordered_keys(value, order):
-            label = key if isinstance(key, str) else "[%s]" % lua_number(key)
-            parts.append("%s = %s" % (label, lua_value(value[key], order)))
+            parts.append("%s = %s" % (lua_key(key), lua_value(value[key], order)))
         return "{ %s }" % ", ".join(parts)
     raise TypeError("valeur Lua non serialisable : %r" % (value,))
 
@@ -472,6 +550,14 @@ def read_existing(path: Path, npc_id: int):
         # refuse d'ecrire, plutot que de remonter en traceback.
         raise lua_table.LuaSyntaxError(
             "%s (offset %d)" % (exc.__class__.__name__, parser.pos)) from exc
+
+
+def has_foreign_content(path: Path) -> bool:
+    """Fichier non vide qu'une ecriture sans fusion ferait disparaitre."""
+    try:
+        return path.is_file() and bool(path.read_text(encoding="utf-8").strip())
+    except (OSError, UnicodeDecodeError):
+        return True
 
 
 def applied_measure(timer: dict, row):
@@ -513,11 +599,21 @@ def merge_timer(existing: dict, row):
     # l'origine, pas la presence d'une mesure.
     from_phase = origin is not None and origin != "pull"
 
+    # Les deltas sont mesures sur la FIN de l'incantation (`cast`). Un timer
+    # `castStart` vise son debut : on retire la duree d'incantation mesuree.
+    shift = row.get("castTime") or 0.0 if merged.get("castStart") else 0.0
+
     if trigger == "PULL":
         # Ce qu'on mesure est un delta depuis le pull : ca ne s'ecrit que dans
         # un timer qui compte depuis le pull. La phase 1 commence au pull, donc
         # sa mesure a la meme origine — elle est juste mieux isolee.
-        merged["time"] = source["time"]
+        if merged.get("castStart") and not from_phase and row.get("beginTime") is not None:
+            # Premier begincast mesure directement : juste meme si la premiere
+            # incantation a ete coupee (le premier cast serait l'incantation
+            # suivante, un intervalle plus tard).
+            merged["time"] = row["beginTime"]
+        else:
+            merged["time"] = max(0.0, round(source["time"] - shift, 1))
         if row.get("phaseGated") and not from_phase:
             # Mesure suspecte : le sort a l'air d'attendre une phase. On garde
             # le chiffre — c'est le meilleur qu'on ait — mais le timer reste
@@ -534,7 +630,7 @@ def merge_timer(existing: dict, row):
         # timer par phase (Flame Breath en P1 et en P3) : c'est cette distinction
         # qui empeche la mesure de la P1 d'ecraser le timing de la P3.
         if source is not None:
-            merged["time"] = source["time"]
+            merged["time"] = max(0.0, round(source["time"] - shift, 1))
             merged.pop("provisional", None)
     else:
         merged.pop("time", None)
@@ -544,6 +640,10 @@ def merge_timer(existing: dict, row):
     # contraire de ce qu'on a mesure.
     # Timer PHASE dont la borne manque : sa cadence n'est pas mesurable a part,
     # on retombe sur la mesure globale — c'est la seule qu'on ait.
+    # Seuls PULL, PHASE et CAST portent une cadence mesuree depuis ce delta : sur
+    # un trigger AURA / HEALTH / EMOTE / DEATH le champ n'a pas ce sens.
+    if trigger not in ("PULL", "PHASE", "CAST"):
+        return merged
     cadence = source or row
     if cadence["repeatInterval"]:
         merged["repeatInterval"] = cadence["repeatInterval"]
@@ -613,8 +713,15 @@ def merge_header(args, existing, proposed_phases=None):
     """
     header = dict(existing) if existing else {}
     header.pop("timers", None)
-    header["name"] = args.boss
-    header["kind"] = args.kind
+    # L'existant gagne : le nom affiche et la nature sont edites a la main, et un
+    # defaut de CLI ne doit pas les ecraser.
+    header["name"] = header.get("name") or args.boss
+    if not (args.kind or header.get("kind")):
+        # Le kind pilote le filtre de sync PULL du module : un donjon ecrit
+        # "raid" par defaut se ferait refuser hors raid. Le defaut se dit.
+        print("--kind absent : kind = \"raid\" par defaut (donjon : --kind dungeon, "
+              "boss du monde : --kind world)", file=sys.stderr)
+    header["kind"] = args.kind or header.get("kind") or "raid"
     if args.encounter:
         header["encounterId"] = args.encounter
     if args.zone:
@@ -646,6 +753,9 @@ def render_timer(timer, row, merged_existing: bool):
                 % (source["samples"], origin, source["timeStdev"],
                    source["intervalStdev"])
             )
+            if timer.get("castStart") and row.get("castTime"):
+                lines.append("        -- castStart : debut d'incantation, %ss avant le cast"
+                             % row["castTime"])
         else:
             # Timer PHASE dont la borne n'a pas ete situee : le dire, plutot que
             # d'afficher la dispersion depuis le pull, qui ne le concerne pas.
@@ -680,10 +790,11 @@ def render_timer(timer, row, merged_existing: bool):
 def render_lua(args, header, timers, encounter_name: str, used_reports: int) -> str:
     merged_existing = any(row is None for _, row in timers)
     lines = [
-        "-- %s — flavor %s (npcId %d)" % (args.boss, args.flavor, args.npc_id),
+        "-- %s — flavor %s (npcId %d)" % (clean_text(args.boss), clean_text(args.flavor),
+                                      args.npc_id),
         "--",
         "-- GENERE PAR tools/wcl-ingest/wcl_ingest.py — mediane des deltas mesures.",
-        "-- Rencontre WCL : %s | logs retenus : %d" % (encounter_name or "?", used_reports),
+        "-- Rencontre WCL : %s | logs retenus : %d" % (clean_text(encounter_name or "?"), used_reports),
         "-- Les timers marques `variable` ont un ecart-type eleve : mecanique non",
         "-- deterministe, la barre s'affiche comme incertaine.",
         "--",
@@ -694,10 +805,12 @@ def render_lua(args, header, timers, encounter_name: str, used_reports: int) -> 
         "-- `-- TODO phase ?` marque un sort dont le premier cast se disperse alors que",
         "-- sa cadence est serree : la signature d'un sort qui attend une phase.",
         "--",
-        "-- Regeneration : seuls `repeatInterval`, `variable` et le `time` mesure sont",
-        "-- reecrits. Phases, seuils, libelles, annonces et tout autre champ ecrit a la",
-        "-- main sont conserves : editer ce fichier est sur, relancer l'ingestion ne les",
-        "-- effacera pas.",
+        "-- Regeneration : `repeatInterval`, `variable`, `provisional` et le `time`",
+        "-- mesure sont reecrits ; `time` est retire d'un timer CAST/HEALTH ;",
+        "-- `encounterId` et `zone` prennent la valeur de --encounter / --zone si",
+        "-- donnes. Phases, seuils, libelles, annonces et tout autre champ ecrit a la",
+        "-- main dans la table du boss sont conserves. Les commentaires et tout code",
+        "-- hors de cette table sont regeneres : ne rien ecrire a la main en dehors.",
         "",
         "local _, ns = ...",
         "",
@@ -743,15 +856,16 @@ def parse_args(argv=None):
     DIAGNOSTICS = ("--whoami", "--list-fights")
     given = sys.argv[1:] if argv is None else argv
     needed = not any(arg.split("=")[0] in DIAGNOSTICS for arg in given)
-    parser.add_argument("--report", action="append", default=[], metavar="CODE:FIGHT",
-                        help="log a analyser, repetable")
-    parser.add_argument("--encounter", type=int, help="encounterID WCL (decouverte automatique des logs)")
+    parser.add_argument("--report", action="append", default=[], metavar="CODE[:FIGHT]",
+                        help="log a analyser, repetable. CODE seul : les combats de boss du rapport, avec --encounter obligatoire pour choisir le boss")
+    parser.add_argument("--encounter", type=int, help="encounterID WCL : decouverte automatique des logs ; avec --report CODE, "
+                             "filtre ce rapport sur ce boss (un CODE:FIGHT explicite n'est pas filtre)")
     parser.add_argument("--partition", type=int, help="partition WCL (une par version/saison)")
     parser.add_argument("--npc-id", type=int, required=needed, help="npcId du boss, cle du fichier de data")
     parser.add_argument("--flavor", required=needed, choices=FLAVORS)
     parser.add_argument("--raid", required=needed, help="dossier de zone (raid, donjon ou zone de monde), ex. Onyxias_Lair")
-    parser.add_argument("--kind", default="raid", choices=["raid", "dungeon", "world"],
-                        help="nature de la rencontre : raid (defaut), dungeon ou world (world boss)")
+    parser.add_argument("--kind", choices=["raid", "dungeon", "world"],
+                        help="nature de la rencontre : raid (defaut pour un nouveau fichier), dungeon ou world (world boss) ; absent, garde celui du fichier existant")
     parser.add_argument("--zone", help="nom de zone affiche par /mbs boss list")
     parser.add_argument("--boss", required=needed, help="nom du boss (affichage + nom de fichier)")
     parser.add_argument("--limit", type=int, default=10, help="nombre de logs (defaut 10)")
@@ -770,6 +884,10 @@ def parse_args(argv=None):
                              "de la cle applicative : seule facon de lire les rapports "
                              "archives (plus de 2 ans), et demande un compte abonne. "
                              "Ouvre le navigateur une fois, puis reutilise le jeton cache.")
+    parser.add_argument("--site", default=DEFAULT_SITE,
+                        help="site WarcraftLogs qui heberge les rapports (defaut %s, "
+                             "le site retail). Un rapport Classic se lit sur le domaine "
+                             "de son URL : ex. --site classic.warcraftlogs.com" % DEFAULT_SITE)
     parser.add_argument("--auth-port", type=int, default=DEFAULT_REDIRECT_PORT,
                         help="port d'ecoute de la redirection OAuth (defaut %d). Doit "
                              "correspondre a la redirect URL enregistree sur le client API."
@@ -785,6 +903,7 @@ def parse_args(argv=None):
                              "restent refusees ensuite, c'est l'abonnement qui est en cause.")
     parser.add_argument("--dry-run", action="store_true", help="affiche les stats sans ecrire de fichier")
     parser.add_argument("-v", "--verbose", action="store_true")
+    add_source_arguments(parser)
     return parser.parse_args(argv)
 
 
@@ -798,6 +917,15 @@ def report_phases(phase_report, existing_phases, used: int, args):
     """
     if not args.phases:
         return None
+
+    # Une phase HEALTH ne se situe que sur la courbe de vie : dire combien de
+    # logs l'ont fournie, sinon un echec de la courbe passe pour des phases
+    # simplement absentes du log.
+    if phase_report["asked"]:
+        print("courbe de vie du boss : %d/%d log(s)%s" % (
+            phase_report["curve"], phase_report["asked"],
+            "" if phase_report["curve"] else
+            " — aucune : les seuils de vie (phases HEALTH) ne peuvent pas etre situes"))
 
     if existing_phases:
         situated = phase_report["situated"]
@@ -821,25 +949,30 @@ def report_phases(phase_report, existing_phases, used: int, args):
           "phaseTransitions, marquees `provisional` — a relire avant de s'en servir."
           % (len(proposed) - 1))
     for note in notes:
-        print(note)
+        print(clean_text(note))
     return proposed
 
 
 def resolve_out(args) -> Path:
     if args.out:
         return Path(args.out)
-    return Path("Modules/BossTimer/Data") / args.flavor / args.raid / ("%s.lua" % args.boss)
+    # Les fichiers livres nomment raid et boss avec des `_` (Lord_Kazzak.lua) :
+    # "Lord Kazzak" ne doit pas creer un second fichier pour le meme npcId.
+    raid, boss = (re.sub(r"\s+", "_", value.strip()) for value in (args.raid, args.boss))
+    return REPO_ROOT / "Modules/BossTimer/Data" / args.flavor / raid / ("%s.lua" % boss)
 
 
 def main(argv=None) -> int:
     args = parse_args(argv)
+    hint = site_hint(args.flavor, args.site)
+    if hint:
+        print(hint, file=sys.stderr)
 
     # Avant tout le reste : les diagnostics ne decrivent aucune ingestion, ils ne
     # doivent toucher ni au fichier de sortie ni aux arguments qui le nomment.
     if args.list_fights:
         try:
-            client_id, client_secret = load_credentials()
-            token = authenticate(client_id, client_secret, args.user_auth, args.auth_port)
+            token = connect(args)
             title, fights = fetch_fights(token, args.list_fights)
         except WCLError as exc:
             print(exc, file=sys.stderr)
@@ -847,21 +980,25 @@ def main(argv=None) -> int:
         if not fights:
             print("aucun combat dans ce rapport.", file=sys.stderr)
             return 2
-        print("%s — %d combat(s) :" % (title or args.list_fights, len(fights)))
+        print("%s — %d combat(s) :" % (clean_text(title or args.list_fights), len(fights)))
         for fight in fights:
             duration = (float(fight.get("endTime") or 0) - float(fight.get("startTime") or 0)) / 1000.0
             # L'encounterID separe un boss du trash : a 0, ce n'est pas une
             # rencontre, et un fightID qui pointe la ne donnera jamais rien.
             kind = "boss" if fight.get("encounterID") else "trash"
             print("  --report %s:%-4s %-28s %-6s %5.0f s%s"
-                  % (args.list_fights, fight.get("id"), fight.get("name") or "?",
+                  % (args.list_fights, clean_text(fight.get("id")),
+                     clean_text(fight.get("name") or "?"),
                      kind, duration, "  (kill)" if fight.get("kill") else ""))
         return 0
 
     if args.whoami:
+        if args.offline:
+            print("--whoami interroge l'API : incompatible avec --offline.", file=sys.stderr)
+            return 2
         try:
             client_id, client_secret = load_credentials()
-            token = authenticate(client_id, client_secret, True, args.auth_port)
+            token = authenticate(client_id, client_secret, True, args.auth_port, args.site)
             user = fetch_current_user(token)
         except WCLError as exc:
             print(exc, file=sys.stderr)
@@ -871,7 +1008,8 @@ def main(argv=None) -> int:
                   "accorde les scopes attendus (%s). Supprime %s et recommence."
                   % (" ".join(SCOPES), TOKEN_CACHE_NAME), file=sys.stderr)
             return 2
-        print("compte  : %s (id %s)" % (user.get("name", "?"), user.get("id", "?")))
+        print("compte  : %s (id %s)" % (clean_text(user.get("name", "?")),
+                                       clean_text(user.get("id", "?"))))
         granted = token_scopes(token)
         print("scopes  : %s" % (" ".join(granted) if granted else "(illisibles)"))
         missing = [s for s in SCOPES if s not in granted]
@@ -882,7 +1020,7 @@ def main(argv=None) -> int:
             print("Les scopes sont complets. Si un rapport archive reste refuse, "
                   "c'est un droit du COMPTE qui manque, pas l'autorisation : "
                   "verifie que %s est bien l'abonne, en ouvrant un de ces rapports "
-                  "sur le site." % user.get("name", "?"))
+                  "sur le site." % clean_text(user.get("name", "?")))
         return 0
 
     out = resolve_out(args)
@@ -899,36 +1037,32 @@ def main(argv=None) -> int:
                   "repartir de zero en acceptant de perdre ce qu'il contient."
                   % (out, exc), file=sys.stderr)
             return 2
+        if existing is None and has_foreign_content(out):
+            print("%s existe mais ne contient pas ns.BossTimerData[%d] : refus de "
+                  "l'ecraser, passe --replace pour le remplacer." % (out, args.npc_id),
+                  file=sys.stderr)
+            return 2
         if existing is not None and not isinstance(existing, dict):
             print("%s : ns.BossTimerData[%d] n'est pas une table." % (out, args.npc_id),
                   file=sys.stderr)
             return 2
 
     try:
-        client_id, client_secret = load_credentials()
-        token = authenticate(client_id, client_secret, args.user_auth, args.auth_port)
+        for item in args.report:
+            parse_report_arg(item)   # format verifie avant toute connexion (OAuth)
+        token = connect(args)
     except WCLError as exc:
         print(exc, file=sys.stderr)
         return 2
 
-    encounter_name = ""
-    reports = []
-    for item in args.report:
-        try:
-            reports.append(parse_report_arg(item))
-        except WCLError as exc:
-            print(exc, file=sys.stderr)
-            return 2
-
-    if args.encounter and not reports:
-        try:
-            encounter_name, reports = discover_reports(token, args.encounter, args.limit, args.partition)
-        except WCLError as exc:
-            print(exc, file=sys.stderr)
-            return 2
+    try:
+        encounter_name, reports = resolve_reports(token, args, need_encounter=True)
+    except WCLError as exc:
+        print(exc, file=sys.stderr)
+        return 2
 
     if not reports:
-        print("aucun log a analyser : passe --report CODE:FIGHT ou --encounter <id>.", file=sys.stderr)
+        print("aucun log a analyser : passe --report CODE[:FIGHT] ou --encounter <id>.", file=sys.stderr)
         return 2
 
     existing_phases = lua_array(existing.get("phases") or {}) if existing else []
@@ -936,11 +1070,24 @@ def main(argv=None) -> int:
     print(f"analyse de {len(reports)} log(s)...")
     stats, used, phase_report = collect(token, reports, args.npc_id, args.verbose,
                                         existing_phases, args.phases)
+    line = rate_limit_line(token)
+    if line:
+        print(line)
+    for reason, count in sorted(phase_report["dropped"].items()):
+        print("evenements ecartes : %d (%s)" % (count, reason), file=sys.stderr)
     if used == 0:
-        print("aucun log exploitable (npcId correct ?).", file=sys.stderr)
+        print("aucun log exploitable : voir les causes ci-dessus par log (rapport introuvable "
+              "-> --site ; aucun cast du boss -> --npc-id).", file=sys.stderr)
         return 1
 
     rows = summarise(stats, args.min_reports)
+    rare = sorted(spell for spell, entry in stats.items()
+                  if len(entry["firsts"]) < args.min_reports)
+    if rare:
+        print("%d sort(s) ecarte(s), vus dans moins de %d log(s) : %s"
+              % (len(rare), args.min_reports,
+                 ", ".join("%s (%s)" % (spell, clean_text(stats[spell].get("name") or "?"))
+                           for spell in rare)))
     if not rows:
         print("aucun sort retenu : baisse --min-reports.", file=sys.stderr)
         return 1
@@ -962,7 +1109,8 @@ def main(argv=None) -> int:
         interval = f", toutes les {row['repeatInterval']}s" if row["repeatInterval"] else ""
         measured = "".join(f", phase {index} +{data['time']}s"
                            for index, data in sorted(row["phases"].items()) if index >= 2)
-        print(f"  spell {row['spellId']:>7} : pull +{row['time']}s{interval}{measured}"
+        name = clean_text(row.get("name") or "?")
+        print(f"  spell {row['spellId']:>7} {name} : pull +{row['time']}s{interval}{measured}"
               f" ({row['samples']} log(s)){flag}")
 
     lua = render_lua(args, merge_header(args, existing, proposed),

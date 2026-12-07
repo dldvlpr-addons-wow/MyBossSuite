@@ -1,4 +1,5 @@
-"""Parseur minimal de litteraux Lua (assez pour un fichier SavedVariables).
+"""Parseur minimal de litteraux Lua (assez pour un fichier SavedVariables), et
+l'echappement inverse (`lua_string`) partage par les generateurs de data.
 
 Un fichier SavedVariables ne contient que des affectations de donnees : pas
 d'appels, pas d'operateurs. Un parseur de litteraux suffit donc, et evite de
@@ -174,3 +175,24 @@ def parse_saved_variables(text: str) -> dict:
         except LuaSyntaxError as exc:
             out[match.group(1)] = {"__error__": str(exc)}
     return out
+
+
+# ----------------------------------------------------------------------------
+# Ecriture
+# ----------------------------------------------------------------------------
+
+LUA_ESCAPES = {"\\": "\\\\", '"': '\\"', "\n": "\\n", "\r": "\\r"}
+
+
+def lua_string(text: str) -> str:
+    """Litteral Lua entre guillemets : un saut de ligne brut casserait le fichier,
+    un caractere de controle passe en \\ddd (toujours 3 chiffres)."""
+    out = []
+    for char in text:
+        if char in LUA_ESCAPES:
+            out.append(LUA_ESCAPES[char])
+        elif ord(char) < 32 or ord(char) == 127:
+            out.append("\\%03d" % ord(char))
+        else:
+            out.append(char)
+    return '"%s"' % "".join(out)

@@ -171,7 +171,11 @@ local function InitializeModule(module)
     module.initialized = true
     if module.OnInitialize then
         local ok, err = pcall(module.OnInitialize, module)
-        if not ok then ns.Print(("erreur OnInitialize [%s]: %s"):format(module.name, err)) end
+        if not ok then
+            ns.Print(("erreur OnInitialize [%s]: %s"):format(module.name, err))
+            -- Un module a moitie construit ne doit pas tourner.
+            module.unavailable = "erreur d'initialisation (" .. tostring(err) .. ")"
+        end
     end
 end
 
@@ -179,23 +183,38 @@ end
 -- SetModuleEnabled, de RefreshModules et du redemarrage sur changement de
 -- profil (qui ne doit surtout pas ecrire `enabled = false` dans le nouveau).
 local function ApplyState(module, enabled)
+    -- `unavailable` : raison pour laquelle ce client ne peut pas faire tourner
+    -- le module (source de donnees absente). Le profil garde son choix.
+    if enabled and module.unavailable then enabled = false end
     if enabled == module.isEnabled then return end
 
     InitializeModule(module)
     module.isEnabled = enabled
 
     local callback = enabled and module.OnEnable or module.OnDisable
+    module.failed = nil
     if callback then
         local ok, err = pcall(callback, module)
         if not ok then
             ns.Print(("erreur %s [%s]: %s")
                 :format(enabled and "OnEnable" or "OnDisable", module.name, err))
+            if enabled then
+                -- Activation a moitie faite : on la defait plutot que de laisser
+                -- un module "actif" qui ne tourne qu'en partie. /mbs list le dit.
+                module.failed = tostring(err)
+                module.isEnabled = false
+                enabled = false
+                -- OnDisable retire ce que le filet ci-dessous ne connait pas
+                -- (Comm:On, hooks du pont). Son propre echec est sans recours.
+                if module.OnDisable then pcall(module.OnDisable, module) end
+            end
         end
     end
 
     if not enabled then
         -- Filet de securite : meme si OnDisable oublie quelque chose.
         module:UnregisterAllEvents()
+        module:UnregisterAllMessages()
         module:CancelAllTimers()
     end
 
@@ -213,6 +232,12 @@ function ns:SetModuleEnabled(name, enabled)
     end
 
     enabled = enabled and true or false
+
+    if enabled and module.unavailable then
+        ns.Print(("%s indisponible sur ce client : %s")
+            :format(module.title or name, module.unavailable))
+        return false
+    end
 
     local config = module:GetConfig()
     if config then config.enabled = enabled end

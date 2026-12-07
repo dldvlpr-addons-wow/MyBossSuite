@@ -57,7 +57,8 @@ _STAGE_KEY = re.compile(r"stage(\d+)", re.I)
 
 # `self:Log("SPELL_CAST_START", "Handler", 18435, 18351)` : sous-evenement,
 # nom de la fonction, puis les sorts.
-_AURA_EVENTS = ("SPELL_AURA_APPLIED", "SPELL_AURA_APPLIED_DOSE", "SPELL_AURA_REFRESH")
+# _DOSE et _REFRESH ne sont pas extraits : l'addon ne lit que APPLIED / REMOVED.
+_AURA_EVENTS = ("SPELL_AURA_APPLIED",)
 _CAST_EVENTS = ("SPELL_CAST_START", "SPELL_CAST_SUCCESS", "SPELL_SUMMON")
 
 _YELL_HANDLERS = ("CHAT_MSG_MONSTER_YELL", "CHAT_MSG_RAID_BOSS_EMOTE",

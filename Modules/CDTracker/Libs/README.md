@@ -48,6 +48,17 @@ afficher comme estime. C'est la reponse a la question ouverte « LibOpenRaid
 tourne-t-elle sur tes flavors classic ? », et elle se lit dans le code : elle n'a
 pas demande de test en groupe reel.
 
+## LibOpenRaid est inerte sur retail 12.x (toc > 119999)
+
+`LibOpenRaid.lua` (l.38-41, `canRegisterEvents`) n'enregistre aucun evenement
+quand `toc > 119999`. Sur un client 12.x la bibliotheque se charge mais ne
+recoit ni n'emet plus rien : le CD Tracker ne s'y abonne donc pas, et
+`/mbs cd` le dit (« inerte ») au lieu d'afficher « active ». Les cooldowns des
+pairs y viennent des seuls porteurs de MyBossSuite.
+
+L'abonnement suit la signature de la lib, appel point :
+`RegisterCallback(addonObject, event, nomDeMethode)`, rappel sans `self`.
+
 ## Mise a jour
 
 ```bash

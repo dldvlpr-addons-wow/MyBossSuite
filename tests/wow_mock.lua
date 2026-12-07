@@ -100,6 +100,23 @@ function _G.UnitAffectingCombat(unit)
     local u = Mock.units[unit]
     return u ~= nil and u.combat == true
 end
+function _G.UnitLevel(unit)
+    local u = Mock.units[unit]
+    return u and (u.level or 60) or 0
+end
+function _G.UnitClassification(unit)
+    local u = Mock.units[unit]
+    return u and (u.classification or "normal") or nil
+end
+function _G.UnitIsEnemy(_, unit)
+    local u = Mock.units[unit]
+    return u ~= nil and u.friendly ~= true and unit ~= "player"
+end
+function _G.UnitIsUnit(a, b) return a == b end
+function _G.UnitPowerMax(unit)
+    local u = Mock.units[unit]
+    return u and (u.manaMax or 0) or 0
+end
 function _G.GetRealmName() return "Mock" end
 
 -- 0 = solo, comme le vrai client. Mock.groupSize / Mock.inRaid pilotent le groupe.
@@ -507,6 +524,7 @@ function Mock.InstallRetail()
             return 0
         end,
         RegisterAddonMessagePrefix = function() return 0 end,
+        InChatMessagingLockdown = function() return Mock.chatLockdown == true end,
     }
 
     _G.C_AddOns = {
@@ -532,6 +550,176 @@ function Mock.InstallRetail()
     _G.IsEncounterInProgress = function() return Mock.encounterInProgress end
     _G.C_NamePlate = {}
     _G.GetSpecialization = function() return 1 end
+end
+
+--------------------------------------------------------------------------------
+-- Bascule "client retail 12.x" (valeurs secretes)
+--------------------------------------------------------------------------------
+-- Au-dessus de InstallRetail : combat log illisible, globales deplacees vers
+-- C_*, et valeurs secretes. Un secret est simule par une table opaque : toute
+-- arithmetique, comparaison d'ordre, indexation, longueur ou appel leve une
+-- erreur, comme en jeu ; `type()` rend le vrai type ; la concatenation rend un
+-- secret. Limites connues du simulacre : `==` contre un nombre et le test de
+-- verite d'un booleen secret ne levent pas (Lua 5.1 n'offre pas ce crochet),
+-- et un secret utilise comme cle de table passe.
+
+local SecretMeta = {}
+local function Forbidden() error("attempt to use a secret value", 2) end
+for _, event in ipairs({ "__add", "__sub", "__mul", "__div", "__mod", "__pow", "__unm",
+                         "__lt", "__le", "__eq", "__len", "__call", "__index", "__newindex" }) do
+    SecretMeta[event] = Forbidden
+end
+SecretMeta.__concat = function() return Mock.Secret("") end
+SecretMeta.__tostring = function() return "<secret>" end
+
+local rawtype = type
+
+function Mock.Secret(value)
+    if value == nil then return nil end
+    return setmetatable({ [1] = value }, SecretMeta)
+end
+
+function Mock.IsSecret(value)
+    return rawtype(value) == "table" and getmetatable(value) == SecretMeta
+end
+
+local function Secrets(...)
+    local out = { ... }
+    for i = 1, select("#", ...) do out[i] = Mock.Secret(out[i]) end
+    return unpack(out, 1, select("#", ...))
+end
+
+function Mock.InstallRetail12()
+    Mock.InstallRetail()
+    Mock.retail12 = true
+
+    function _G.GetBuildInfo() return "12.1.0", "69933", "Jan 1 2026", 120100 end
+
+    _G.type = function(value)
+        if Mock.IsSecret(value) then return rawtype(rawget(value, 1)) end
+        return rawtype(value)
+    end
+    _G.issecretvalue = Mock.IsSecret
+
+    -- COMBAT_LOG_EVENT_UNFILTERED : l'enregistrer est interdit a un addon.
+    _G.CombatLogGetCurrentEventInfo = nil
+    Mock.unknownEvents.COMBAT_LOG_EVENT_UNFILTERED = true
+    -- Absents du source Blizzard publie (build 70862) : DBM les utilise, leur
+    -- existence en jeu reste a prouver. Le module retombe sur les filtres.
+    Mock.unknownEvents.UNIT_SPELLCAST_START_UNFILTERED = true
+    Mock.unknownEvents.UNIT_SPELLCAST_CHANNEL_START_UNFILTERED = true
+
+    -- Globales devenues cales de depreciation (CVar loadDeprecationFallbacks).
+    _G.IsEncounterInProgress = nil
+    _G.IsSpellKnown = nil
+    _G.C_InstanceEncounter = {
+        IsEncounterInProgress = function() return Mock.encounterInProgress end,
+    }
+    _G.C_SpellBook = {
+        IsSpellKnown = function(id) return Mock.knownSpells[id] == true end,
+    }
+
+    -- Cooldowns secrets en combat ; isActive / isOnGCD restent lisibles.
+    _G.C_Spell.GetSpellCooldown = function(identifier)
+        local id = Mock.SpellIdOf(identifier)
+        if not id or not Mock.knownSpells[id] then return nil end
+        local cooldown = Mock.cooldowns[id]
+        local start, duration = 0, 0
+        if cooldown then start, duration = cooldown.start, cooldown.duration end
+        local info = { startTime = start, duration = duration, isEnabled = true,
+                       isActive = cooldown ~= nil, isOnGCD = false }
+        if Mock.units.player.combat then
+            info.startTime, info.duration = Mock.Secret(start), Mock.Secret(duration)
+        end
+        return info
+    end
+
+    _G.C_UnitAuras.GetPlayerAuraBySpellID = function(spellId)
+        local list = Mock.auras.player
+        for i = 1, #(list or {}) do
+            if list[i].spellId == spellId then return { name = "?", spellId = spellId } end
+        end
+        return nil
+    end
+
+    -- Un id de sort secret donne un nom et une icone secrets.
+    _G.C_Spell.GetSpellName = function(id)
+        if Mock.IsSecret(id) then
+            local spell = Mock.spells[rawget(id, 1)]
+            return Mock.Secret(spell and spell.name)
+        end
+        local spell = Mock.spells[id]
+        return spell and spell.name
+    end
+    local getTexture = _G.C_Spell.GetSpellTexture
+    _G.C_Spell.GetSpellTexture = function(id)
+        if Mock.IsSecret(id) then return Mock.Secret(getTexture(rawget(id, 1))) end
+        return getTexture(id)
+    end
+    _G.C_StringUtil = {
+        WrapString = function(infix, prefix, suffix)
+            return Mock.Secret((prefix or "") .. tostring(Mock.IsSecret(infix) and rawget(infix, 1) or infix) .. (suffix or ""))
+        end,
+    }
+
+    _G.Enum = _G.Enum or {}
+    Enum.AddOnRestrictionState = { Inactive = 0, Activating = 1, Active = 2 }
+    Enum.UnitAuraSoundTrigger = { Added = 0, ApplicationsIncreased = 1, Removed = 2 }
+    Enum.PowerType = { Mana = 0 }
+    -- Nom brut du personnage, distinct du nom d'affichage.
+    _G.UnitNameUnmodified = function(unit)
+        local u = Mock.units[unit]
+        return u and (u.rawName or u.name)
+    end
+    -- La cible et sa plaque sont la meme unite.
+    _G.UnitIsUnit = function(a, b)
+        return a == b or (Mock.targetPlate ~= nil
+            and ((a == "target" and b == Mock.targetPlate) or (b == "target" and a == Mock.targetPlate)))
+    end
+
+    -- Sons d'aura joues par le client. Mock.auraSoundRestricted : refus, comme
+    -- pendant une restriction d'addon.
+    Mock.auraSounds = {}
+    local nextAuraSound = 0
+    _G.C_UnitAuras.AddAuraSound = function(trigger, info)
+        if Mock.auraSoundRestricted then error("AddOn action forbidden", 2) end
+        assert(type(trigger) == "number" and info.unitToken and info.spellID, "argument invalide")
+        assert(info.throttleSeconds == nil or (info.throttleSeconds >= 0 and info.throttleSeconds <= 5))
+        nextAuraSound = nextAuraSound + 1
+        Mock.auraSounds[nextAuraSound] = info
+        return nextAuraSound
+    end
+    _G.C_UnitAuras.RemoveAuraSound = function(id)
+        if Mock.auraSoundRestricted then error("AddOn action forbidden", 2) end
+        Mock.auraSounds[id] = nil
+    end
+
+    -- Incantation, vie et identite d'une unite autre que le joueur : secrets.
+    local castingInfo, channelInfo = _G.UnitCastingInfo, _G.UnitChannelInfo
+    _G.UnitCastingInfo = function(unit)
+        if unit == "player" then return castingInfo(unit) end
+        return Secrets(castingInfo(unit))
+    end
+    _G.UnitChannelInfo = function(unit)
+        if unit == "player" then return channelInfo(unit) end
+        return Secrets(channelInfo(unit))
+    end
+    local health, healthMax, guid = _G.UnitHealth, _G.UnitHealthMax, _G.UnitGUID
+    _G.UnitHealth = function(unit)
+        if unit == "player" then return health(unit) end
+        return Mock.Secret(health(unit))
+    end
+    _G.UnitHealthMax = function(unit)
+        if unit == "player" then return healthMax(unit) end
+        return Mock.Secret(healthMax(unit))
+    end
+    _G.UnitGUID = function(unit)
+        -- SecretArguments = "AllowedWhenUntainted" : un addon ne peut pas lui
+        -- passer un jeton secret.
+        if Mock.IsSecret(unit) then error("secret argument to UnitGUID", 2) end
+        if Mock.secretGUIDs and unit ~= "player" then return Mock.Secret(guid(unit)) end
+        return guid(unit)
+    end
 end
 
 --------------------------------------------------------------------------------
@@ -631,6 +819,17 @@ function Mock.FindPrinted(pattern)
     for i = 1, #Mock.printed do
         if Mock.printed[i]:find(pattern, 1, true) then return Mock.printed[i] end
     end
+end
+
+
+--- WoW Forever (1.60.x) : moteur retail 12.x (secrets, combat log interdit)
+-- avec contenu Classic. Projet camelot (18), Interface 16001.
+function Mock.InstallForever()
+    Mock.InstallRetail12()
+    Mock.forever = true
+    _G.WOW_PROJECT_CAMELOT = 18
+    _G.WOW_PROJECT_ID = _G.WOW_PROJECT_CAMELOT
+    function _G.GetBuildInfo() return "1.60.1", "70862", "Jan 1 2026", 16001 end
 end
 
 return Mock

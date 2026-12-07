@@ -236,7 +236,15 @@ function Anchors:ApplyUnlock(frame, unlocked)
         if frame.mbsOverlay then frame.mbsOverlay:Hide() end
         if frame.mbsForcedShow then
             frame.mbsForcedShow = nil
-            frame:Hide()
+            -- Du contenu reel est arrive pendant l'unlock (barres d'un pull,
+            -- alerte) : masquer la frame figerait ses barres, dont l'OnUpdate
+            -- ne tourne plus. Elle se masquera seule une fois vide.
+            -- `IsBusy` : pour une frame qui n'est ni un groupe de barres ni
+            -- une alerte (cadre de phase du boss timer).
+            local busy = (frame.Count and frame:Count() > 0)
+                or (frame.activeText ~= nil and not frame.isTest)
+                or (frame.IsBusy and frame:IsBusy())
+            if not busy then frame:Hide() end
         end
     end
 end

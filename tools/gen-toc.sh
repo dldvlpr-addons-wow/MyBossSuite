@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Genere les 6 .toc depuis tools/toc.template.
+# Genere les 7 .toc depuis tools/toc.template.
 #
 # Un seul .toc ne suffit pas : les clients classic cherchent un fichier suffixe
 # par flavor. Le contenu est identique a `## Interface:` et a la liste de data
@@ -29,6 +29,10 @@ FLAVORS=(
     "Cata:cata:40402"
     "Mists:mists:50504"
     "Mainline:retail:120100"
+    # WoW Forever (client 1.60.x, projet camelot) : moteur retail 12.x, contenu
+    # Classic. Le suffixe _Camelot prime sur _Mainline sur ce client ; data
+    # vanilla, et pas de LibOpenRaid (garde amont : projet mainline seul).
+    "Camelot:vanilla:16001"
 )
 
 CHECK=0

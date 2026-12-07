@@ -48,6 +48,11 @@ table indexée par nom casse dès qu'on sort d'un client EN.
 | `dungeon` | idem | idem |
 | `world` | combat log, y compris quand **quelqu'un d'autre** tape le boss | mort, tout le groupe mort, personne en combat pendant 8 s et boss muet 15 s, ou boss inactif (rien lancé, rien subi) pendant 45 s = reset |
 
+Sur retail 12.x, le combat log n'est pas lisible par un addon et la vie des
+boss est secrète : seuls `ENCOUNTER_START`/`ENCOUNTER_END` et les unités
+`boss1..5` font engager et finir une rencontre, et les triggers `CAST`, `AURA`,
+`DEATH` et `HEALTH` ne se déclenchent pas.
+
 Sans `kind`, la nature est déduite de l'instance où se trouve le joueur au
 moment de l'engage. Mourir ne termine jamais une rencontre tant que quelqu'un
 du groupe se bat : c'est le combat du groupe (et `IsEncounterInProgress` là où

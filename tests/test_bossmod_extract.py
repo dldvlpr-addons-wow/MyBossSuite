@@ -17,6 +17,7 @@ La regle qui traverse tout : ce qui n'est pas litteral n'est pas extrait. Un
 timer absent se remarque et se corrige, un timer faux se croit.
 """
 
+import os
 import sys
 from pathlib import Path
 
@@ -360,6 +361,25 @@ try:
 
     bosses, stats = extract.collect(sandbox, "vanilla")
     equal(list(bosses), [10184], "la rencontre est indexee sur son npcId principal")
+
+    real_read = extract.read
+    def refuse(path):
+        raise OSError("permission refusee")
+    extract.read = refuse
+    try:
+        _, broken = extract.collect(sandbox, "vanilla")
+    finally:
+        extract.read = real_read
+    equal((broken["fichiers"], broken["illisibles"]), (0, 1),
+          "fichier illisible : compte a part, pas parmi les fichiers lus")
+    toc = pack / "DBM-Raids-Faux_Vanilla.toc"
+    toc.chmod(0)
+    try:
+        if not os.access(toc, os.R_OK):
+            _, broken = extract.collect(sandbox, "vanilla")
+            equal(broken["illisibles"], 1, ".toc illisible : compte dans les illisibles")
+    finally:
+        toc.chmod(0o644)
     equal(bosses[10184]["zone"], "Boss", "la zone vient du dossier du module")
     equal(bosses[10184]["kind"], "raid", "kind deduit du pack (DBM-Raids-*)")
     equal(extract.content_kind("x/DBM-Party-Vanilla/y.lua"), "dungeon", "DBM-Party -> donjon")
@@ -377,6 +397,81 @@ suite("Refus d'ecrire dans le depot")
 code = extract.main(["--install", str(ROOT), "--flavor", "vanilla",
                      "--out", str(ROOT / "Modules" / "BossTimer" / "Data")])
 equal(code, 2, "ecrire la data derivee dans le depot est refuse, pas seulement deconseille")
+
+# ------------------------------------------------------------------------------
+
+suite("Aura : cible joueur, et seuls APPLIED / REMOVED existent cote addon")
+
+rendered = extract.render_timer({"trigger": "AURA", "spell_id": 18431, "repeat_interval": 30.0}, "")
+ok('on             = "any"' in rendered, "un timer AURA est emis avec on = \"any\" (defaut addon : boss)")
+ok("on " not in extract.render_timer({"trigger": "CAST", "spell_id": 1}, ""), "un timer CAST n'a pas de `on`")
+
+dose = dbm_source.extract(DBM_MODULE.replace("SPELL_AURA_APPLIED(", "SPELL_AURA_APPLIED_DOSE(")
+                          .replace("SPELL_CAST_START(", "SPELL_AURA_REFRESH("))
+ok(all(t["trigger"] != "AURA" for t in dose["timers"]), "DBM : _DOSE / _REFRESH ne donnent pas de timer AURA")
+bw_dose = bw_source.extract(BW_MODULE.replace('"SPELL_AURA_APPLIED"', '"SPELL_AURA_APPLIED_DOSE"'))
+equal(timer_for(bw_dose, "AURA", 18958), None, "BigWigs : _DOSE ne donne pas de timer AURA")
+
+# ------------------------------------------------------------------------------
+
+suite("Nettoyage de --out : seulement la sortie de l'outil")
+
+import tempfile  # noqa: E402
+
+with tempfile.TemporaryDirectory() as tmp:
+    addons = Path(tmp)
+    (addons / "AutreAddon").mkdir()
+    precious = addons / "AutreAddon" / "Core.lua"
+    precious.write_text("-- a moi", encoding="utf-8")
+    try:
+        extract.write_addon(addons, {}, "vanilla", "1")
+        refused = False
+    except extract.RefusedOutput as exc:
+        refused = "n'est pas vide" in str(exc)
+    ok(refused, "--out non vide sans .toc genere : refus avec message")
+    ok(precious.exists(), "... et aucun .lua n'a ete efface")
+
+    out = addons / "MyBossSuite_BossModData"
+    bosses = {10184: {"source": "dbm", "name": "Onyxia", "zone": "Z", "npc_ids": [10184],
+                      "timers": [{"trigger": "PULL", "spell_id": 1, "time": 5.0}]}}
+    equal(extract.write_addon(out, bosses, "vanilla", "1"), 1, "dossier neuf : ecrit")
+    stranger = out / "Perso.lua"
+    stranger.write_text("-- a moi aussi", encoding="utf-8")
+    (out / "Z" / "Vieux_1.lua").write_text("-- obsolete", encoding="utf-8")
+    toc = out / "MyBossSuite_BossModData.toc"
+    toc.write_text(toc.read_text(encoding="utf-8") + "Z/Vieux_1.lua\n", encoding="utf-8")
+    extract.write_addon(out, bosses, "vanilla", "2")
+    ok(stranger.exists(), "regeneration : un .lua etranger au toc survit")
+    ok(not (out / "Z" / "Vieux_1.lua").exists(), "regeneration : un .lua liste par le toc est remplace")
+
+    toc.write_text("## Interface: 1\nBootstrap.lua\n", encoding="utf-8")
+    try:
+        extract.write_addon(out, bosses, "vanilla", "3")
+        refused = False
+    except extract.RefusedOutput:
+        refused = True
+    ok(refused, "un .toc sans marqueur X-Generated-By n'autorise pas le nettoyage")
+
+# ----------------------------------------------------------------------------
+print("securite : commentaire Lua et chemins")
+
+evil = {"source": "dbm", "name": "Boss\nos.execute('x')", "npc_ids": [1],
+        "files": ["a/b\nevil()"], "timers": []}
+rendered = extract.render_boss(1, evil, "vanilla")
+ok(all(line.startswith("--") or not line.startswith(("os.execute", "evil"))
+       for line in rendered.splitlines()), "nom et chemin : aucun saut de ligne dans un commentaire")
+ok(extract.safe_name("..") == "Inconnu" and extract.safe_name(".") == "Inconnu"
+   and extract.safe_name("...") == "Inconnu", "safe_name refuse . et ..")
+
+import tempfile  # noqa: E402
+with tempfile.TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    out = root / "out"
+    bosses = {1: {"source": "dbm", "name": "B", "zone": "..", "npc_ids": [1],
+                  "timers": [{"trigger": "PULL", "spell_id": 1, "time": 5.0}]}}
+    extract.write_addon(out, bosses, "vanilla", "1")
+    ok(not (root / "B_1.lua").exists(), "zone '..' : rien n'est ecrit dans le parent de --out")
+    ok((out / "Inconnu" / "B_1.lua").exists(), "zone '..' : range sous Inconnu")
 
 print(f"\n{passed} ok, {failed} echec(s)")
 sys.exit(0 if failed == 0 else 1)

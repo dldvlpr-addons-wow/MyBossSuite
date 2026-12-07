@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Verification complete hors du jeu :
 #   1. syntaxe de tous les fichiers Lua, bibliotheques embarquees a part
-#   2. suite headless sur 4 configurations de client
+#   2. suite headless sur 4 configurations de client, plus retail 12.x (secrets)
 #   3. classement de l'ingestion WCL (heuristique des zones a fuir)
 #   4. fusion a la regeneration (la data ecrite a la main doit survivre)
 #   5. bornes de phase (une mesure fausse serait pire que pas de mesure)
@@ -47,11 +47,15 @@ fi
 
 status=0
 
+# Fichier d'erreur de loadfile : temporaire et nettoye, pas un /tmp fixe partage.
+err="$(mktemp)"
+trap 'rm -f "$err"' EXIT
+
 echo "== syntaxe"
 while IFS= read -r file; do
-    if ! "$LUA" -e "assert(loadfile('$file'))" 2>/tmp/mbs-lua-err; then
+    if ! "$LUA" -e "assert(loadfile([==[$file]==]))" 2>"$err"; then
         echo "  FAIL $file"
-        sed 's/^/        /' /tmp/mbs-lua-err
+        sed 's/^/        /' "$err"
         status=1
     fi
 done < <(find Core Modules tests -name '*.lua' -not -path 'Modules/*/Libs/*' | LC_ALL=C sort)
@@ -64,9 +68,9 @@ echo
 echo "== bibliotheques embarquees (copie intacte)"
 lib_status=0
 while IFS= read -r file; do
-    if ! "$LUA" -e "assert(loadfile('$file'))" 2>/tmp/mbs-lua-err; then
+    if ! "$LUA" -e "assert(loadfile([==[$file]==]))" 2>"$err"; then
         echo "  FAIL $file (code tiers — cf. Modules/CDTracker/Libs/README.md)"
-        sed 's/^/        /' /tmp/mbs-lua-err
+        sed 's/^/        /' "$err"
         lib_status=1
         status=1
     fi
@@ -83,6 +87,19 @@ for variant in "" "--no-c-timer" "--retail" "--retail --no-c-timer"; do
     else
         echo "  FAIL [$label]"
         printf '%s\n' "$output" | grep -E "FAIL|echec" | sed 's/^/        /'
+        status=1
+    fi
+done
+# Clients sur moteur 12.x : combat log illisible, valeurs secretes.
+# Retail 12.x, puis WoW Forever (projet camelot, contenu Classic).
+for variant in "" "--forever"; do
+    label="retail 12.x, secrets"
+    [ "$variant" = "--forever" ] && label="WoW Forever, secrets"
+    if output=$("$LUA" tests/run_retail12.lua $variant 2>&1); then
+        echo "  ok   [$label] $(printf '%s' "$output" | tail -n 1)"
+    else
+        echo "  FAIL [$label]"
+        printf '%s\n' "$output" | grep -E "FAIL|echec|lua5" | sed 's/^/        /'
         status=1
     fi
 done
@@ -142,12 +159,30 @@ else
 fi
 
 echo
+echo "== ingestion WCL (cache, hors ligne, rapport, validateur de data)"
+if output=$($PY tests/test_wcl_offline.py 2>&1); then
+    echo "  ok   $(printf '%s' "$output" | tail -n 1)"
+else
+    printf '%s\n' "$output" | grep -E "FAIL|Error|Traceback|^[-+]" | sed 's/^/        /'
+    status=1
+fi
+
+echo
+echo "== data des boss (schema, phases, doublons)"
+if output=$($PY tools/wcl-ingest/validate_data.py 2>&1); then
+    echo "  ok   $(printf '%s' "$output" | tail -n 1)"
+    printf '%s\n' "$output" | grep "^attention" | sed 's/^/        /'
+else
+    printf '%s\n' "$output" | grep -E "ERREUR|Error|Traceback" | sed 's/^/        /'
+    status=1
+fi
+
+echo
 echo "== extraction boss mod (lecture de source, sans DBM ni BigWigs)"
 if output=$($PY tests/test_bossmod_extract.py 2>&1); then
     echo "  ok   $(printf '%s' "$output" | tail -n 1)"
 else
-    printf '%s
-' "$output" | grep -E "FAIL|Error|Traceback" | sed 's/^/        /'
+    printf '%s\n' "$output" | grep -E "FAIL|Error|Traceback" | sed 's/^/        /'
     status=1
 fi
 

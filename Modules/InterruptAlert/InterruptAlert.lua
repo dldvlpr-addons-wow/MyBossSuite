@@ -94,24 +94,48 @@ function M:ResolveInterrupt()
     local candidates = INTERRUPTS[class or ""]
     self.interruptSpell = nil
     self.interruptName  = nil
+    self.knownInterrupts = {}
 
     if not candidates then return nil end
     for i = 1, #candidates do
         local spellId = candidates[i]
         if ns.KnowsSpell(spellId) then
-            self.interruptSpell = spellId
-            self.interruptName  = ns.GetSpellName(spellId)
-            self:Debug("interrupt detecte :", self.interruptName, spellId)
-            return spellId
+            self.knownInterrupts[#self.knownInterrupts + 1] = spellId
         end
     end
 
-    self:Debug("aucun interrupt connu pour la classe", tostring(class))
-    return nil
+    if #self.knownInterrupts == 0 then
+        self:Debug("aucun interrupt connu pour la classe", tostring(class))
+        return nil
+    end
+    self:SelectUsableInterrupt()
+    self:Debug("interrupt detecte :", self.interruptName, self.interruptSpell)
+    return self.interruptSpell
 end
 
---- Le kick est-il utilisable maintenant ? nil = pas d'interrupt connu.
+--- Parmi les interrupts connus, le premier utilisable maintenant : un guerrier
+-- en posture defensive a Shield Bash, pas Pummel. Sans reponse du client, le
+-- premier connu.
+function M:SelectUsableInterrupt()
+    local known = self.knownInterrupts
+    if not known or #known == 0 then return end
+    local chosen = known[1]
+    if #known > 1 then
+        for i = 1, #known do
+            if ns.IsSpellUsable(known[i]) ~= false then chosen = known[i]; break end
+        end
+    end
+    if chosen ~= self.interruptSpell then
+        self.interruptSpell = chosen
+        self.interruptName  = ns.GetSpellName(chosen)
+    end
+end
+
+--- Le kick est-il utilisable maintenant ? nil = pas d'interrupt connu, ou
+-- recharge illisible (cooldown secret en combat, retail 12.x).
 function M:InterruptRemaining()
+    local config = self:GetConfig()
+    if not (config and config.spellId) then self:SelectUsableInterrupt() end
     if not self.interruptSpell then return nil end
     return ns.GetSpellRemaining(self.interruptSpell)
 end
@@ -147,9 +171,9 @@ local CombatLogGetCurrentEventInfo = CombatLogGetCurrentEventInfo
 -- chaud, et la table `casts` ne peut pas grossir au-dela de deux entrees.
 function M:UpdateWatchedGUIDs()
     local config = self:GetConfig()
-    self.targetGUID = UnitExists("target") and UnitGUID("target") or nil
+    self.targetGUID = UnitExists("target") and ns.UnitGUID("target") or nil
     self.focusGUID  = (config and config.watchFocus ~= false)
-        and UnitExists("focus") and UnitGUID("focus") or nil
+        and UnitExists("focus") and ns.UnitGUID("focus") or nil
 
     -- Une incantation retenue pour une unite qu'on ne surveille plus n'a plus
     -- de raison d'exister : sans ca, retargeter la meme unite dans les six
@@ -220,7 +244,9 @@ function M:ListData()
 end
 
 --- Premiere incantation interruptible trouvee sur les unites surveillees.
--- Retourne unit, name, icon, spellId.
+-- Retourne unit, name, icon, spellId, assumed, shownName. `name` est toujours
+-- lisible ; `shownName` et `icon` peuvent etre secrets (retail 12.x, Forever) et
+-- ne servent qu'a l'affichage.
 --
 -- Deux sources, dans cet ordre strict :
 --   1. l'API du client (`notInterruptible`) — elle sait, elle fait foi, et la
@@ -234,14 +260,16 @@ function M:FindCast(config)
         if (unit ~= "focus" or config.watchFocus ~= false)
             and UnitExists(unit) and CanAttackUnit(unit) then
 
-            local name, icon, _, _, notInterruptible, spellId = ns.GetCastInfo(unit)
+            local name, icon, _, _, notInterruptible, spellId, _, shownName, shownIcon =
+                ns.GetCastInfo(unit)
             if name then
                 if not notInterruptible then
-                    return unit, name, icon or (spellId and ns.GetSpellTexture(spellId)),
-                        spellId, false
+                    return unit, name,
+                        icon or shownIcon or (spellId and ns.GetSpellTexture(spellId)),
+                        spellId, false, shownName
                 end
             else
-                local fallbackName, fallbackIcon, fallbackSpell = self:FallbackCast(UnitGUID(unit))
+                local fallbackName, fallbackIcon, fallbackSpell = self:FallbackCast(ns.UnitGUID(unit))
                 if fallbackName then
                     local proven = InterruptableData[fallbackSpell] ~= nil
                     if proven or config.dataOnly ~= true then
@@ -273,7 +301,7 @@ function M:Evaluate()
         return self:Sleep()
     end
 
-    local unit, name, icon, spellId, assumed = self:FindCast(config)
+    local unit, name, icon, spellId, assumed, shownName = self:FindCast(config)
     if not unit then
         self:ClearAlert()
         return self:Sleep()
@@ -294,7 +322,7 @@ function M:Evaluate()
         return self:ClearAlert()
     end
 
-    self:ShowAlert(unit, name, icon, spellId, assumed, self:RotationHolder(unit, spellId))
+    self:ShowAlert(unit, name, icon, spellId, assumed, self:RotationHolder(unit, spellId), shownName)
 end
 
 --- Le joueur a qui la rotation d'interrupt donne ce kick, ou nil : module de
@@ -313,7 +341,7 @@ local HOLD_COLOR = { 0.55, 0.55, 0.6 }
 --- Une signature par incantation : le meme cast ne doit pas rejouer le son ni
 -- reflasher a chaque tick du ticker. Le tour en fait partie — quand la rotation
 -- rend la main au milieu de l'incantation, l'alerte doit repasser en KICK.
-function M:ShowAlert(unit, name, icon, spellId, assumed, holder)
+function M:ShowAlert(unit, name, icon, spellId, assumed, holder, shownName)
     local signature = unit .. "|" .. tostring(spellId or name) .. "|" .. tostring(holder)
     if self.showing == signature then return end
     self.showing = signature
@@ -321,6 +349,10 @@ function M:ShowAlert(unit, name, icon, spellId, assumed, holder)
     -- Le point d'interrogation dit la verite : l'incantation vient du combat
     -- log, rien ne prouve qu'elle soit interruptible.
     local subtitle = assumed and (name .. " |cffaaaaaa(?)|r") or name
+    -- Nom secret : affiche tel quel par le client, jamais lu ni compare ici.
+    if shownName and ns.IsSecret(shownName) then
+        subtitle = shownName
+    end
 
     if holder then
         -- On n'efface pas l'incantation pour autant : le joueur designe peut
@@ -331,7 +363,7 @@ function M:ShowAlert(unit, name, icon, spellId, assumed, holder)
             icon     = icon,
             text     = "ATTENDS",
             color    = HOLD_COLOR,
-            subtitle = ("%s |cffaaaaaa— au tour de %s|r"):format(subtitle, holder),
+            subtitle = ns.WrapText(subtitle, nil, (" |cffaaaaaa— au tour de %s|r"):format(holder)),
             silent   = true,
             quiet    = true,
         })
@@ -374,7 +406,11 @@ end
 -- Events
 --------------------------------------------------------------------------------
 
+-- Retail 12.x : la charge utile des UNIT_SPELLCAST_* d'une unite hostile peut
+-- etre secrete, jeton d'unite compris. Impossible de la comparer : on reevalue,
+-- Evaluate relit target et focus par ses propres jetons.
 local function IsWatched(unit)
+    if ns.IsSecret(unit) then return true end
     return unit == "target" or unit == "focus"
 end
 
@@ -393,7 +429,7 @@ function M:UNIT_SPELLCAST_STOP(_, unit)
     -- pour cette unite n'a plus lieu d'etre. Sans ca, un cast de PNJ annule par
     -- un stun ou la mort de sa cible (SPELL_CAST_FAILED n'est jamais logge pour
     -- un PNJ) ressortirait en alerte fantome jusqu'a FALLBACK_CAST_MAX.
-    ClearCast(UnitGUID(unit))
+    ClearCast(ns.UnitGUID(unit))
     self:Evaluate()
 end
 
@@ -448,8 +484,10 @@ function M:StatusLines()
             config.checkRange ~= false and "oui" or "non",
             config.onlyWhenReady ~= false and "oui" or "non"),
         ("lecture des incantations : %s"):format(
-            ns.has.unitCastInfo and "API du client (+ repli combat log)"
-                or "combat log uniquement"),
+            (ns.has.unitCastInfo and ns.has.combatLog and "API du client (+ repli combat log)")
+                or (ns.has.unitCastInfo and "API du client (pas de combat log sur ce client)")
+                or (ns.has.combatLog and "combat log uniquement")
+                or "|cffff5555aucune source|r"),
         ("sorts interruptibles connus : %d   repli data seule : %s"):format(
             self:CountData(), config.dataOnly and "oui" or "non"),
     }

@@ -66,17 +66,25 @@ from collections import defaultdict
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+# Les chemins par defaut se resolvent depuis la racine du depot, pas depuis le
+# repertoire courant : lance d'ailleurs, l'outil ecrivait dans un Modules/ parasite.
+REPO_ROOT = Path(__file__).resolve().parents[2]
 
 from wcl_api import (  # noqa: E402
     DEFAULT_REDIRECT_PORT,
+    DEFAULT_SITE,
+    site_hint,
     FLAVORS,
     WCLError,
-    authenticate,
-    discover_reports,
+    add_source_arguments,
+    clean_text,
+    connect,
     fetch_events,
-    fetch_fight,
-    load_credentials,
+    iter_fights,
+    matches_npc,
     parse_report_arg,
+    rate_limit_line,
+    resolve_reports,
 )
 
 # WCL numerote l'attaque au corps a corps 1 : ce n'est ni un kick ni une zone.
@@ -106,10 +114,8 @@ def extract_interrupts(events, actors, npc_id):
         spell = event.get("extraAbilityGameID")
         if not spell or spell == MELEE_ABILITY:
             continue
-        if npc_id is not None:
-            target = actors.get(event.get("targetID")) or {}
-            if target.get("gameID") != npc_id:
-                continue
+        if not matches_npc(actors.get(event.get("targetID")), npc_id):
+            continue
         out.append(spell)
     return out
 
@@ -119,16 +125,11 @@ def collect_interrupts(token, reports, npc_id, verbose):
     found = defaultdict(lambda: {"name": None, "count": 0, "reports": set()})
     used = 0
 
-    for code, fight_id in reports:
-        try:
-            fight, actors, abilities = fetch_fight(token, code, fight_id)
-            # hostilityType Friendlies : la source d'un kick est un joueur.
-            events = fetch_events(token, code, fight_id, float(fight["startTime"]),
-                                  float(fight["endTime"]), "Interrupts", "Friendlies")
-        except (WCLError, urllib.error.URLError) as exc:
-            print(f"  ! {code}:{fight_id} ignore ({exc})", file=sys.stderr)
-            continue
+    def interrupts(code, fight_id, start, end):
+        # hostilityType Friendlies : la source d'un kick est un joueur.
+        return fetch_events(token, code, fight_id, start, end, "Interrupts", "Friendlies")
 
+    for code, fight_id, fight, actors, abilities, events in iter_fights(token, reports, interrupts):
         used += 1
         spells = extract_interrupts(events, actors, npc_id)
         for spell in spells:
@@ -209,7 +210,7 @@ def aggregate_fight(damage, windows, actors, npc_id):
         # attribuee : rien a voir avec "sors de la zone".
         if source is not None and source.get("type") == "Player":
             continue
-        if npc_id is not None and (source or {}).get("gameID") != npc_id:
+        if not matches_npc(source, npc_id):
             continue
 
         target = event.get("targetID")
@@ -242,17 +243,12 @@ def collect_zones(token, reports, npc_id, verbose):
     stats = new_stats()
     used = 0
 
-    for code, fight_id in reports:
-        try:
-            fight, actors, abilities = fetch_fight(token, code, fight_id)
-            start = float(fight["startTime"])
-            end = float(fight["endTime"])
-            damage = fetch_events(token, code, fight_id, start, end, "DamageTaken", "Friendlies")
-            debuffs = fetch_events(token, code, fight_id, start, end, "Debuffs", "Friendlies")
-        except (WCLError, urllib.error.URLError) as exc:
-            print(f"  ! {code}:{fight_id} ignore ({exc})", file=sys.stderr)
-            continue
+    def damage_and_debuffs(code, fight_id, start, end):
+        return (fetch_events(token, code, fight_id, start, end, "DamageTaken", "Friendlies"),
+                fetch_events(token, code, fight_id, start, end, "Debuffs", "Friendlies"))
 
+    for code, fight_id, fight, actors, abilities, (damage, debuffs) in iter_fights(
+            token, reports, damage_and_debuffs):
         raid_size = len(fight.get("friendlyPlayers") or []) or 1
         windows = debuff_windows(debuffs, float(fight["endTime"]))
         by_ability = aggregate_fight(damage, windows, actors, npc_id)
@@ -325,14 +321,31 @@ ENTRY_RE = re.compile(r"^ns\.(\w+)\[(\d+)\]\s*=\s*true\s*(?:--\s*(.*))?$")
 
 
 def read_existing(path: Path, table: str):
-    """Relit nos propres entrees pour qu'un raid s'enrichisse boss par boss."""
+    """Relit nos propres entrees pour qu'un raid s'enrichisse boss par boss.
+
+    Le fichier est reecrit en entier : une ligne que la fusion ne sait pas
+    relire (entree ecrite a la main sous une autre forme, mauvais `--out`)
+    disparaitrait sans bruit. Elle fait donc refuser l'ecriture, sauf --replace.
+    """
     if not path.exists():
         return {}
-    out = {}
-    for line in path.read_text(encoding="utf-8").splitlines():
-        match = ENTRY_RE.match(line.strip())
+    try:
+        text_lines = path.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError) as exc:
+        raise WCLError("%s illisible (%s) : verifie --out, ou --replace" % (path, exc)) from exc
+    out, foreign = {}, []
+    for number, line in enumerate(text_lines, 1):
+        text = line.strip()
+        match = ENTRY_RE.match(text)
         if match and match.group(1) == table:
             out[int(match.group(2))] = (match.group(3) or "").strip()
+        elif text and not text.startswith("--") and text != "local _, ns = ...":
+            foreign.append(number)
+    if foreign:
+        raise WCLError(
+            "%s : ligne(s) %s non reconnue(s), elles seraient perdues a la reecriture. "
+            "Verifie --out, ou relance avec --replace pour repartir d'un fichier vide."
+            % (path, ", ".join(str(n) for n in foreign[:5])))
     return out
 
 
@@ -341,7 +354,7 @@ def render_lua(mode: str, args, entries: dict) -> str:
     title = ("Sorts interruptibles" if mode == "interrupts"
              else "Zones a fuir (alerte MOVE)")
     lines = [
-        f"-- {args.raid} — flavor {args.flavor}",
+        f"-- {clean_text(args.raid)} — flavor {clean_text(args.flavor)}",
         f"-- {title}",
         "--",
         "-- GENERE PAR tools/wcl-ingest/wcl_alerts.py — ne pas editer a la main,",
@@ -368,17 +381,25 @@ def render_lua(mode: str, args, entries: dict) -> str:
 
     for spell in sorted(entries):
         comment = entries[spell]
-        suffix = f"   -- {comment}" if comment else ""
+        suffix = f"   -- {clean_text(comment)}" if comment else ""
         lines.append(f"ns.{table}[{spell}] = true{suffix}")
 
     lines.append("")
     return "\n".join(lines)
 
 
+def output_path(mode: str, args) -> Path:
+    _, module = TARGET_TABLE[mode]
+    if args.out:
+        return Path(args.out)
+    # Meme regle que wcl_ingest : "Blasted Lands" -> Blasted_Lands.lua.
+    raid = re.sub(r"\s+", "_", args.raid.strip())
+    return REPO_ROOT / "Modules" / module / "Data" / args.flavor / f"{raid}.lua"
+
+
 def write_output(mode: str, args, rows, describe) -> Path:
-    table, module = TARGET_TABLE[mode]
-    out = (Path(args.out) if args.out
-           else Path("Modules") / module / "Data" / args.flavor / f"{args.raid}.lua")
+    table, _ = TARGET_TABLE[mode]
+    out = output_path(mode, args)
 
     entries = {} if args.replace else read_existing(out, table)
     for row in rows:
@@ -410,9 +431,10 @@ def parse_args(argv=None):
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--mode", choices=["interrupts", "zones", "both"], default="both",
                         help="quelle(s) liste(s) generer (defaut : les deux, un seul passage)")
-    parser.add_argument("--report", action="append", default=[], metavar="CODE:FIGHT",
-                        help="log a analyser, repetable")
-    parser.add_argument("--encounter", type=int, help="encounterID WCL (decouverte automatique)")
+    parser.add_argument("--report", action="append", default=[], metavar="CODE[:FIGHT]",
+                        help="log a analyser, repetable. CODE seul : tous les combats de boss du rapport (un raid entier)")
+    parser.add_argument("--encounter", type=int, help="encounterID WCL : decouverte automatique des logs ; avec --report CODE, "
+                             "filtre ce rapport sur ce boss (un CODE:FIGHT explicite n'est pas filtre)")
     parser.add_argument("--partition", type=int, help="partition WCL (une par version/saison)")
     parser.add_argument("--npc-id", type=int,
                         help="restreint a ce npcId (sinon : tous les ennemis du combat)")
@@ -439,12 +461,17 @@ def parse_args(argv=None):
                              "de la cle applicative : seule facon de lire les rapports "
                              "archives (plus de 2 ans), et demande un compte abonne. "
                              "Ouvre le navigateur une fois, puis reutilise le jeton cache.")
+    parser.add_argument("--site", default=DEFAULT_SITE,
+                        help="site WarcraftLogs qui heberge les rapports (defaut %s, "
+                             "le site retail). Un rapport Classic se lit sur le domaine "
+                             "de son URL : ex. --site classic.warcraftlogs.com" % DEFAULT_SITE)
     parser.add_argument("--auth-port", type=int, default=DEFAULT_REDIRECT_PORT,
                         help="port d'ecoute de la redirection OAuth (defaut %d). Doit "
                              "correspondre a la redirect URL enregistree sur le client API."
                              % DEFAULT_REDIRECT_PORT)
     parser.add_argument("--dry-run", action="store_true", help="affiche sans rien ecrire")
     parser.add_argument("-v", "--verbose", action="store_true")
+    add_source_arguments(parser)
     return parser.parse_args(argv)
 
 
@@ -468,12 +495,16 @@ def run_interrupts(token, reports, args) -> int:
         return 0
 
     for row in rows:
-        print(f"  spell {row['spellId']:>7} : {row['name'] or '?'} "
+        print(f"  spell {row['spellId']:>7} : {clean_text(row['name'] or '?')} "
               f"({row['count']} interruption(s), {row['reports']} log(s))")
 
     if args.dry_run:
         return 0
-    out = write_output("interrupts", args, rows, describe_interrupt)
+    try:
+        out = write_output("interrupts", args, rows, describe_interrupt)
+    except WCLError as exc:
+        print(exc, file=sys.stderr)
+        return 2
     print(f"ecrit : {out}")
     return 0
 
@@ -490,7 +521,7 @@ def run_zones(token, reports, args) -> int:
     if args.verbose and dropped:
         print("  ecartes :")
         for row in dropped:
-            print(f"    spell {row['spellId']:>7} : {row['name'] or '?'} — {row['reason']}")
+            print(f"    spell {row['spellId']:>7} : {clean_text(row['name'] or '?')} — {row['reason']}")
 
     if not kept:
         print("aucune zone retenue. Baisse --min-reports / --min-targets, ou "
@@ -498,46 +529,55 @@ def run_zones(token, reports, args) -> int:
         return 0
 
     for row in kept:
-        print(f"  spell {row['spellId']:>7} : {describe_zone(row)}")
+        print(f"  spell {row['spellId']:>7} : {clean_text(describe_zone(row))}")
 
     if args.dry_run:
         return 0
-    out = write_output("zones", args, kept, describe_zone)
+    try:
+        out = write_output("zones", args, kept, describe_zone)
+    except WCLError as exc:
+        print(exc, file=sys.stderr)
+        return 2
     print(f"ecrit : {out}")
     return 0
 
 
 def main(argv=None) -> int:
     args = parse_args(argv)
+    hint = site_hint(args.flavor, args.site)
+    if hint:
+        print(hint, file=sys.stderr)
 
     if args.out and args.mode == "both":
         print("--out ne vaut que pour un seul mode : precise --mode.", file=sys.stderr)
         return 2
 
+    # Un fichier existant que la fusion perdrait se refuse AVANT les requetes.
+    if not args.replace:
+        modes = ("interrupts", "zones") if args.mode == "both" else (args.mode,)
+        try:
+            for mode in modes:
+                read_existing(output_path(mode, args), TARGET_TABLE[mode][0])
+        except WCLError as exc:
+            print(exc, file=sys.stderr)
+            return 2
+
     try:
-        client_id, client_secret = load_credentials()
-        token = authenticate(client_id, client_secret, args.user_auth, args.auth_port)
+        for item in args.report:
+            parse_report_arg(item)   # format verifie avant toute connexion (OAuth)
+        token = connect(args)
     except WCLError as exc:
         print(exc, file=sys.stderr)
         return 2
 
-    reports = []
-    for item in args.report:
-        try:
-            reports.append(parse_report_arg(item))
-        except WCLError as exc:
-            print(exc, file=sys.stderr)
-            return 2
-
-    if args.encounter and not reports:
-        try:
-            _, reports = discover_reports(token, args.encounter, args.limit, args.partition)
-        except WCLError as exc:
-            print(exc, file=sys.stderr)
-            return 2
+    try:
+        _, reports = resolve_reports(token, args)
+    except WCLError as exc:
+        print(exc, file=sys.stderr)
+        return 2
 
     if not reports:
-        print("aucun log a analyser : passe --report CODE:FIGHT ou --encounter <id>.",
+        print("aucun log a analyser : passe --report CODE[:FIGHT] ou --encounter <id>.",
               file=sys.stderr)
         return 2
 
@@ -548,6 +588,9 @@ def main(argv=None) -> int:
         status |= run_interrupts(token, reports, args)
     if args.mode in ("zones", "both"):
         status |= run_zones(token, reports, args)
+    line = rate_limit_line(token)
+    if line:
+        print(line)
 
     if not args.dry_run:
         print("\nPense a relancer tools/gen-toc.sh pour inscrire les fichiers dans les .toc.")

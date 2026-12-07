@@ -54,13 +54,13 @@ _META = L.call_pattern(
 _NEW_MOD = L.call_pattern(["DBM"], ["NewMod"])
 _SET_STAGE = L.call_pattern(["mod", "self"], ["SetStage"])
 
+# Seuls APPLIED (et REMOVED) existent cote addon : un _DOSE ou _REFRESH ne
+# declencherait jamais rien, donc on ne les extrait pas.
 # Gestionnaires de combat log dont une branche `IsSpell` designe un declencheur.
 _CAST_EVENTS = {
     "SPELL_CAST_START": "CAST",
     "SPELL_CAST_SUCCESS": "CAST",
     "SPELL_AURA_APPLIED": "AURA",
-    "SPELL_AURA_APPLIED_DOSE": "AURA",
-    "SPELL_AURA_REFRESH": "AURA",
     "SPELL_SUMMON": "CAST",
 }
 

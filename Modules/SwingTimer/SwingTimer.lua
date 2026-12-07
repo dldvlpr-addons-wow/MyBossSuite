@@ -14,6 +14,11 @@ local M = ns:NewModule("swingTimer", {
     showTarget  = true,
 })
 M.title = "Swing Timer"
+-- Les swings ne se lisent que dans le combat log : sans lui (retail 12.x), le
+-- module n'a aucune source.
+if not ns.has.combatLog then
+    M.unavailable = "combat log inaccessible aux addons"
+end
 
 local Bars   = ns.Bars
 local GetTime = GetTime
@@ -37,6 +42,18 @@ local playerGUID
 local targetGUID          -- unite suivie par la bar "cible"
 local lastSwing = {}      -- [guid] = timestamp du dernier swing
 local swingSpeed = {}     -- [guid] = duree mesuree
+local parried = {}        -- [guid] = swing en cours raccourci par une parade
+
+-- Attaques "au prochain coup" : elles remplacent le coup blanc et sont loggees
+-- en SPELL_DAMAGE / SPELL_MISSED, jamais en SWING_*. Comparees par nom (13e
+-- argument du combat log), ce qui couvre tous les rangs classic d'un coup. A
+-- partir de Cataclysm elles sont instantanees et ne touchent plus au swing.
+local NEXT_SWING_IDS = {
+    vanilla = { 78, 845, 6807, 2973 },   -- Heroic Strike, Cleave, Maul, Raptor Strike
+    tbc     = { 78, 845, 6807, 2973 },
+    wrath   = { 78, 845, 6807 },
+}
+local nextSwingNames = {}
 
 --------------------------------------------------------------------------------
 -- Bars
@@ -97,8 +114,8 @@ function M:StartTargetBar(duration, variable)
 end
 
 --- Parry haste (classic uniquement) : l'unite qui PARE voit son propre swing en
--- cours ampute de 40% de sa duree d'attaque, sans jamais descendre sous 20% du
--- restant total. Sans ca, le delta glissant est faux apres chaque parade — et en
+-- cours ampute de 40% de sa duree d'attaque, sans jamais descendre sous 20% de
+-- cette duree. Sans ca, le delta glissant est faux apres chaque parade — et en
 -- tank il y en a beaucoup.
 local function ApplyParryHaste(group, id)
     local bar = group:GetBar(id)
@@ -118,9 +135,25 @@ end
 
 local CombatLogGetCurrentEventInfo = CombatLogGetCurrentEventInfo
 
+--- Vitesse d'arme du joueur, ou nil si illisible (stats restreintes : valeur
+-- secrete, qu'aucune comparaison ne peut lire).
+local function PlayerSwingSpeed()
+    local speed = UnitAttackSpeed("player")
+    if not speed or ns.IsSecret(speed) or speed <= 0 then return nil end
+    return speed
+end
+
 local function OnCombatLog()
     local _, sub, _, srcGUID, _, _, _, dstGUID, _, _, _, p12, p13, _, _, _, _, _, _, _, p21 =
         CombatLogGetCurrentEventInfo()
+
+    if (sub == "SPELL_DAMAGE" or sub == "SPELL_MISSED")
+        and srcGUID == playerGUID and nextSwingNames[p13] then
+        local speed = PlayerSwingSpeed()
+        if not speed then speed = CALIBRATION_GUESS end
+        M:StartPlayerBar(speed, false)
+        return
+    end
 
     -- SWING_DAMAGE_LANDED existe en retail et double-compterait : le test strict
     -- sur l'egalite le gere, un find("SWING") non.
@@ -134,6 +167,9 @@ local function OnCombatLog()
             ApplyParryHaste(M:GetPlayerGroup(), PLAYER_ANCHOR)
         elseif dstGUID == targetGUID then
             ApplyParryHaste(M:GetTargetGroup(), TARGET_ANCHOR)
+            -- Le prochain delta de la cible sera ampute : ce n'est pas sa
+            -- vitesse, il ne doit pas remplacer la mesure.
+            parried[dstGUID] = true
         end
     end
 
@@ -146,8 +182,8 @@ local function OnCombatLog()
     if isOffHand == true then return end
 
     if srcGUID == playerGUID then
-        local speed = UnitAttackSpeed("player")
-        if not speed or speed <= 0 then
+        local speed = PlayerSwingSpeed()
+        if not speed then
             speed = swingSpeed[srcGUID] or CALIBRATION_GUESS
         end
         lastSwing[srcGUID] = GetTime()
@@ -159,7 +195,9 @@ local function OnCombatLog()
         local now  = GetTime()
         local last = lastSwing[srcGUID]
         lastSwing[srcGUID] = now
-        if last then
+        local wasParried = parried[srcGUID]
+        parried[srcGUID] = nil
+        if last and not wasParried then
             local delta = now - last
             -- Un ecart absurde (changement de cible, sortie de combat) ne doit
             -- pas polluer la mesure.
@@ -188,8 +226,10 @@ function M:SetTrackedUnit(guid)
     end
 end
 
+-- Verrouille sur le boss jusqu'a BOSS_DISENGAGED, frame boss1 ou non : un
+-- world boss n'en a pas, et c'est justement le cas que BOSS_IDENTIFIED couvre.
 function M:PLAYER_TARGET_CHANGED()
-    if self.lockedToBoss and UnitExists("boss1") then return end
+    if self.lockedToBoss then return end
     self:SetTrackedUnit(UnitExists("target") and UnitGUID("target") or nil)
 end
 
@@ -197,9 +237,24 @@ function M:PLAYER_REGEN_DISABLED()
     playerGUID = UnitGUID("player")
 end
 
+--- Vitesse d'attaque changee en plein swing (proc, slow) : le restant suit
+-- dans la meme proportion, au lieu d'attendre le coup suivant.
+function M:UNIT_ATTACK_SPEED(_, unit)
+    if unit ~= "player" then return end
+    local bar = self.playerGroup and self.playerGroup:GetBar(PLAYER_ANCHOR)
+    if not bar then return end
+    local speed = PlayerSwingSpeed()
+    local old = bar.duration
+    if not speed or not old or old <= 0 then return end
+    local remaining = bar:GetRemaining() * speed / old
+    bar.duration = speed
+    bar:SetRemaining(remaining)
+end
+
 function M:PLAYER_REGEN_ENABLED()
     -- Hors combat, les deltas mesures n'ont plus de sens.
     for guid in pairs(lastSwing) do lastSwing[guid] = nil end
+    for guid in pairs(parried) do parried[guid] = nil end
     self:GetPlayerGroup():StopBar(PLAYER_ANCHOR)
     self:GetTargetGroup():StopBar(TARGET_ANCHOR)
 end
@@ -210,6 +265,11 @@ end
 
 function M:OnInitialize()
     playerGUID = UnitGUID("player")
+    local ids = NEXT_SWING_IDS[ns.flavor]
+    for i = 1, #(ids or {}) do
+        local name = ns.GetSpellName(ids[i])
+        if name then nextSwingNames[name] = true end
+    end
     self:GetPlayerGroup()
     self:GetTargetGroup()
 end
@@ -218,6 +278,7 @@ function M:OnEnable()
     playerGUID = UnitGUID("player")
     self:RegisterRawEvent("COMBAT_LOG_EVENT_UNFILTERED", OnCombatLog)
     self:RegisterEvent("PLAYER_TARGET_CHANGED")
+    self:RegisterEvent("UNIT_ATTACK_SPEED")
     self:RegisterEvent("PLAYER_REGEN_DISABLED")
     self:RegisterEvent("PLAYER_REGEN_ENABLED")
     -- BOSS_ENGAGED peut arriver sans GUID (ENCOUNTER_START ne le donne pas) :

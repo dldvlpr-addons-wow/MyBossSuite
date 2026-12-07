@@ -103,8 +103,12 @@ function Config:BuildPanel()
     for i = 1, #ns.moduleOrder do
         local name = ns.moduleOrder[i]
         local module = ns.modules[name]
-        local check = CreateCheckbox(panel, module.title or name, 16, y, function(checked)
+        local check
+        check = CreateCheckbox(panel, module.title or name, 16, y, function(checked)
             ns:SetModuleEnabled(name, checked)
+            -- Activation refusee (module indisponible ou en echec) : la case
+            -- suit l'etat reel, pas le clic.
+            check:SetChecked(ns:IsModuleEnabled(name))
         end)
         panel.checks[name] = check
         y = y - 26
@@ -245,9 +249,11 @@ local HELP = {
     "  |cffffff00/mbs anchor|r [<spellId>|remove <spellId>] — ancre dediee pour les barres d'un sort",
     "  |cffffff00/mbs list|r — etat des modules",
     "  |cffffff00/mbs enable|disable|toggle <module>|r",
-    "  |cffffff00/mbs alert|r [kick|move] [texte|couleur|taille|duree|son|visuel|flash|test|reset]",
+    "  |cffffff00/mbs alert|r [kick|move|cast] [texte|couleur|taille|duree|son|visuel|flash|test|reset]",
     "  |cffffff00/mbs kick|r [data|spell <id>|auto|focus|portee|dispo|strict on/off]",
     "  |cffffff00/mbs move|r [list|data|add|remove|ignore|unignore|clear|seuil <pct>|apprentissage on/off]",
+    "  |cffffff00/mbs cast|r [status|tous|boss on/off|throttle <s>]",
+    "  |cffffff00/mbs aura|r [status|list|add <spellId>|remove <spellId>|son <fileID|chemin>]",
     "  |cffffff00/mbs profile|r [nom|list|copy <nom>|reset]",
     "  |cffffff00/mbs debug|r — bascule les messages de debug",
 }
@@ -261,9 +267,12 @@ local function ListModules()
     for i = 1, #ns.moduleOrder do
         local name = ns.moduleOrder[i]
         local module = ns.modules[name]
-        print(("  %s |cffffff00%s|r — %s"):format(
+        print(("  %s |cffffff00%s|r — %s%s"):format(
             module.isEnabled and "|cff00ff00[on]|r " or "|cffff0000[off]|r",
-            name, module.title or ""))
+            name, module.title or "",
+            (module.unavailable and (" |cffaaaaaa(indisponible : " .. module.unavailable .. ")|r"))
+                or (module.failed and (" |cffff5555(echec a l'activation : " .. module.failed .. ")|r"))
+                or ""))
     end
 end
 
@@ -462,7 +471,10 @@ local function HandleAlert(arg1, arg2)
             local value = arg2:match("^%S+%s+(.*)$")
             ns.Alerts:Set(key, "soundName", tonumber(value) or value)
             ns.Alerts:Set(key, "sound", true)
-            ns.Alerts:PlaySound(key, true)
+            if not ns.Alerts:PlaySound(key, true) then
+                ns.Print(("son %s non joue : nom, id ou fichier introuvable sur ce client")
+                    :format(tostring(value)))
+            end
         end
     elseif field == "visual" or field == "flash" then
         local bool = ParseBool(words[2])
@@ -576,6 +588,74 @@ local function HandleKick(arg1, arg2)
     if bool == nil then bool = not (config[field] ~= false) end
     config[field] = bool
     module:UpdateWatchedGUIDs()
+    PrintStatus(module)
+end
+
+--------------------------------------------------------------------------------
+-- Module cast (/mbs cast)
+--------------------------------------------------------------------------------
+
+local CAST_FLAGS = { tous = "allMobs", all = "allMobs", boss = "duringBoss" }
+
+local function HandleCast(arg1, arg2)
+    local module = ns:GetModule("castAlert")
+    if not module then return end
+    local option = arg1 and arg1:lower()
+    if not option or option == "" or option == "status" then return PrintStatus(module) end
+    local config = module:GetConfig()
+    if not config then return end
+
+    local value = (arg2 or ""):match("^%S+")
+    if option == "throttle" then
+        local seconds = tonumber(value)
+        if not seconds or seconds < 0 or seconds > 30 then
+            return ns.Print("usage : /mbs cast throttle <secondes, 0 a 30>")
+        end
+        config.throttle = seconds
+        return PrintStatus(module)
+    end
+
+    local field = CAST_FLAGS[option]
+    if not field then return ns.Print("usage : /mbs cast [status | tous|boss on|off | throttle <s>]") end
+    local bool = ParseBool(value)
+    if bool == nil then bool = not config[field] end
+    config[field] = bool
+    PrintStatus(module)
+end
+
+--------------------------------------------------------------------------------
+-- Module aura (/mbs aura)
+--------------------------------------------------------------------------------
+
+local function HandleAura(arg1, arg2)
+    local module = ns:GetModule("auraSound")
+    if not module then return end
+    local option = arg1 and arg1:lower()
+    if not option or option == "" or option == "status" then return PrintStatus(module) end
+    local config = module:GetConfig()
+    if not config then return end
+
+    local value = (arg2 or ""):match("^(.-)%s*$")
+    local spellId = tonumber(value)
+    if option == "list" then
+        local ids = {}
+        for id in pairs(module:WantedSpells()) do ids[#ids + 1] = id end
+        table.sort(ids)
+        ns.Print(("sons de debuff : %d sort(s)"):format(#ids))
+        return PrintSpellList(module, ids, "surveilles")
+    elseif option == "add" then
+        if not spellId then return ns.Print("usage : /mbs aura add <spellId>") end
+        module:Add(spellId)
+    elseif option == "remove" then
+        if not spellId then return ns.Print("usage : /mbs aura remove <spellId>") end
+        module:Remove(spellId)
+    elseif option == "son" or option == "sound" then
+        if value == "" then return ns.Print("usage : /mbs aura son <fileID | chemin de fichier>") end
+        config.sound = spellId or value
+        module:Refresh(true)
+    else
+        return ns.Print("usage : /mbs aura [status | list | add <id> | remove <id> | son <fileID|chemin>]")
+    end
     PrintStatus(module)
 end
 
@@ -828,6 +908,7 @@ local function PrintCDStatus(module)
         end
     end
     print("  sources : " .. (#parts > 0 and table.concat(parts, ", ") or "aucune donnee"))
+    print("  synchronisation : " .. ns.Comm:StatusText())
 
     local config = module:GetConfig()
     if config then
@@ -865,7 +946,14 @@ local function HandleCD(arg1, arg2)
     end
 
     if option == "sync" or option == "demande" then
+        if not module.isEnabled then
+            return ns.Print("CD Tracker desactive : /mbs enable cdTracker")
+        end
         ns.Comm:Send("CDREQ")
+        local config = module:GetConfig()
+        if config and config.broadcast == false then
+            return ns.Print("etat demande au groupe (le tien n'est pas annonce : /mbs cd annonce on).")
+        end
         module:BroadcastAll()
         return ns.Print("etat demande au groupe, et le tien annonce.")
     end
@@ -916,12 +1004,14 @@ SlashCmdList["MYBOSSSUITE"] = function(input)
     elseif cmd == "list" then
         ListModules()
     elseif cmd == "enable" or cmd == "disable" then
-        ns:SetModuleEnabled(arg1, cmd == "enable")
-        ns.Print(("%s : %s"):format(arg1, cmd == "enable" and "actif" or "inactif"))
+        if ns:SetModuleEnabled(arg1, cmd == "enable") then
+            ns.Print(("%s : %s"):format(arg1, ns:IsModuleEnabled(arg1) and "actif" or "inactif"))
+        end
         Config:Refresh()
     elseif cmd == "toggle" then
-        ns:ToggleModule(arg1)
-        ns.Print(("%s : %s"):format(arg1, ns:IsModuleEnabled(arg1) and "actif" or "inactif"))
+        if ns:ToggleModule(arg1) then
+            ns.Print(("%s : %s"):format(arg1, ns:IsModuleEnabled(arg1) and "actif" or "inactif"))
+        end
         Config:Refresh()
     elseif cmd == "anchor" or cmd == "ancre" then
         HandleAnchor(arg1 ~= "" and arg1 or nil, arg2)
@@ -931,6 +1021,10 @@ SlashCmdList["MYBOSSSUITE"] = function(input)
         HandleKick(arg1 ~= "" and arg1 or nil, arg2)
     elseif cmd == "move" then
         HandleMove(arg1 ~= "" and arg1 or nil, arg2)
+    elseif cmd == "cast" then
+        HandleCast(arg1 ~= "" and arg1 or nil, arg2)
+    elseif cmd == "aura" then
+        HandleAura(arg1 ~= "" and arg1 or nil, arg2)
     elseif cmd == "boss" then
         HandleBoss(arg1 ~= "" and arg1 or nil, arg2)
     elseif cmd == "cd" then

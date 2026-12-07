@@ -275,11 +275,7 @@ function Bridge:SetStage(source, stage)
     -- Une phase lue chez DBM n'est pas une observation a rediffuser au groupe :
     -- les autres porteurs de MyBossSuite ont leur propre boss mod, et le drapeau
     -- anti-echo existe exactement pour ca.
-    local wasSyncing = module.syncing
-    module.syncing = true
-    local ok = module:SetPhase(stage, "bridge")
-    module.syncing = wasSyncing
-    return ok
+    return module:Quietly(module.SetPhase, stage, "bridge")
 end
 
 --------------------------------------------------------------------------------
@@ -320,10 +316,16 @@ local function DbmModId(mod)
     return nil
 end
 
+-- DBM actuel emet `DBM_TimerBegin`, les versions anciennes `DBM_TimerStart` :
+-- memes positions d'arguments. Meme id = meme barre, donc pas de doublon si
+-- les deux arrivent.
+local function DbmTimerBegin(_, id, msg, duration, icon)
+    Bridge:StartBar("dbm", id, msg, duration, icon)
+end
+
 local DBM_CALLBACKS = {
-    DBM_TimerStart = function(_, id, msg, duration, icon)
-        Bridge:StartBar("dbm", id, msg, duration, icon)
-    end,
+    DBM_TimerStart = DbmTimerBegin,
+    DBM_TimerBegin = DbmTimerBegin,
     DBM_TimerStop = function(_, id)
         Bridge:StopBar("dbm", id)
     end,
@@ -350,6 +352,12 @@ local DBM_CALLBACKS = {
     end,
 }
 
+local function Count(map)
+    local n = 0
+    for _ in pairs(map) do n = n + 1 end
+    return n
+end
+
 function Bridge:HookDBM()
     if self.hooked.dbm then return true end
     local DBM = _G.DBM
@@ -357,11 +365,16 @@ function Bridge:HookDBM()
 
     local posed = 0
     for event, fn in pairs(DBM_CALLBACKS) do
-        if pcall(DBM.RegisterCallback, DBM, event, fn) then posed = posed + 1 end
+        local ok, err = pcall(DBM.RegisterCallback, DBM, event, fn)
+        if ok then
+            posed = posed + 1
+        else
+            ns.Debug("pont : callback DBM refuse", event, err)
+        end
     end
     if posed == 0 then return false end
     self.hooked.dbm = true
-    ns.Debug("pont : DBM branche (" .. posed .. " callbacks)")
+    ns.Debug(("pont : DBM branche (%d/%d callbacks)"):format(posed, Count(DBM_CALLBACKS)))
     return true
 end
 
@@ -450,11 +463,16 @@ function Bridge:HookBigWigs()
 
     local posed = 0
     for message, fn in pairs(BW_MESSAGES) do
-        if pcall(loader.RegisterMessage, self.bwRelay, message, fn) then posed = posed + 1 end
+        local ok, err = pcall(loader.RegisterMessage, self.bwRelay, message, fn)
+        if ok then
+            posed = posed + 1
+        else
+            ns.Debug("pont : message BigWigs refuse", message, err)
+        end
     end
     if posed == 0 then return false end
     self.hooked.bw = true
-    ns.Debug("pont : BigWigs branche (" .. posed .. " messages)")
+    ns.Debug(("pont : BigWigs branche (%d/%d messages)"):format(posed, Count(BW_MESSAGES)))
     return true
 end
 

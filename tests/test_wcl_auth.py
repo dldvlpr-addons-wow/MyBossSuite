@@ -176,5 +176,98 @@ ok(not wcl_api.is_archived_error([{"message": "Field 'foo' is not defined"}]),
    "une erreur GraphQL ordinaire n'est pas prise pour une archive")
 
 print()
+print("pannes de transport : toujours un WCLError")
+
+import http.client  # noqa: E402
+import os  # noqa: E402
+import stat  # noqa: E402
+import tempfile  # noqa: E402
+
+
+def broken(exc):
+    def urlopen(*args, **kwargs):
+        raise exc
+    return urlopen
+
+
+real_urlopen = wcl_api.urllib.request.urlopen
+try:
+    for exc in (TimeoutError("lu"), http.client.RemoteDisconnected("coupe"), ConnectionResetError()):
+        name = type(exc).__name__
+        wcl_api.urllib.request.urlopen = broken(exc)
+        raises(lambda: wcl_api.graphql("t", "query {}", {}), "graphql : %s -> WCLError" % name)
+        raises(lambda: wcl_api.get_token("id", "secret"), "get_token : %s -> WCLError" % name)
+        raises(lambda: wcl_api._post_token({}), "_post_token : %s -> WCLError" % name)
+        ok(wcl_api.fetch_phase_transitions("t", "code", 1) == ([], {}),
+           "fetch_phase_transitions ne leve pas sur %s" % name)
+finally:
+    wcl_api.urllib.request.urlopen = real_urlopen
+
+print()
+print("cache de jeton cree en 0600")
+
+with tempfile.TemporaryDirectory() as tmp:
+    cache = Path(tmp) / ".wcl-token.json"
+    real_path = wcl_api.token_cache_path
+    wcl_api.token_cache_path = lambda: cache
+    old_umask = os.umask(0o000)  # pire cas : un umask permissif ne doit rien changer
+    try:
+        wcl_api.save_cached_token({"access_token": "a", "refresh_token": "r", "expires_in": 60})
+    finally:
+        os.umask(old_umask)
+        wcl_api.token_cache_path = real_path
+    ok(cache.exists() and stat.S_IMODE(cache.stat().st_mode) == 0o600,
+       "le fichier de jeton est en 0600 des sa creation")
+
+print()
+print("site WarcraftLogs (--site)")
+
+ok(wcl_api.normalize_site("classic.warcraftlogs.com") == "classic.warcraftlogs.com", "hote nu accepte")
+ok(wcl_api.normalize_site("https://Fresh.WarcraftLogs.com/reports/abc#fight=3")
+   == "fresh.warcraftlogs.com", "URL de rapport collee : hote extrait")
+raises(lambda: wcl_api.normalize_site("evil.example.com"),
+       "hote hors warcraftlogs.com refuse (la cle API n'y part jamais)")
+raises(lambda: wcl_api.normalize_site("warcraftlogs.com.evil.net"), "suffixe trompeur refuse")
+raises(lambda: wcl_api.normalize_site(""), "site vide refuse")
+ok(wcl_api.site_hint("vanilla", wcl_api.DEFAULT_SITE) is not None,
+   "flavor classic sur le site retail : avertissement")
+ok(wcl_api.site_hint("vanilla", "classic.warcraftlogs.com") is None, "site classic : rien a dire")
+ok(wcl_api.site_hint("retail", wcl_api.DEFAULT_SITE) is None, "retail sur www : rien a dire")
+ok(wcl_api.site_hint(None, wcl_api.DEFAULT_SITE) is None, "sans flavor (diagnostic) : rien a dire")
+
+saved_get = wcl_api.get_token
+saved_user = wcl_api.get_user_token
+try:
+    wcl_api.get_token = lambda *a, **k: "client-token"
+    wcl_api.get_user_token = lambda *a, **k: "user-token"
+    wcl_api.authenticate("cid", "sec", site="classic.warcraftlogs.com")
+    ok(wcl_api.ACTIVE_API_URL == "https://classic.warcraftlogs.com/api/v2/client"
+       and wcl_api.TOKEN_URL == "https://classic.warcraftlogs.com/oauth/token",
+       "--site : OAuth et API pointent sur le site du rapport")
+    wcl_api.authenticate("cid", "sec", user_auth=True, site="classic.warcraftlogs.com")
+    ok(wcl_api.ACTIVE_API_URL == "https://classic.warcraftlogs.com/api/v2/user",
+       "--site + --user-auth : endpoint /user du meme site")
+    raises(lambda: wcl_api.authenticate("cid", "sec", site="evil.example.com"),
+           "authenticate refuse un site invalide avant tout envoi")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        cache = Path(tmp) / ".wcl-token.json"
+        real_path = wcl_api.token_cache_path
+        wcl_api.token_cache_path = lambda: cache
+        try:
+            wcl_api.use_site("classic.warcraftlogs.com")
+            wcl_api.save_cached_token({"access_token": "a", "refresh_token": "r", "expires_in": 3600})
+            ok(wcl_api.load_cached_token() == "a", "jeton relu sur le meme site")
+            wcl_api.use_site(wcl_api.DEFAULT_SITE)
+            ok(wcl_api.load_cached_token() == "" and wcl_api.load_refresh_token() == "",
+               "jeton d'un autre site ignore")
+        finally:
+            wcl_api.token_cache_path = real_path
+finally:
+    wcl_api.get_token = saved_get
+    wcl_api.get_user_token = saved_user
+    wcl_api.use_site(wcl_api.DEFAULT_SITE)
+
+print()
 print(f"{passed} ok, {failed} echec(s)")
 sys.exit(1 if failed else 0)

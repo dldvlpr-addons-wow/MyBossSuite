@@ -63,6 +63,8 @@ local FILES = {
     "Modules/BossTimer/Extracted.lua",
     "Modules/InterruptAlert/InterruptAlert.lua",
     "Modules/MoveAlert/MoveAlert.lua",
+    "Modules/CastAlert/CastAlert.lua",
+    "Modules/AuraSound/AuraSound.lua",
     "Modules/CDTracker/CDTracker.lua",
     "Modules/InterruptRotation/InterruptRotation.lua",
     -- Les fichiers de data se chargent en dernier, comme dans un .toc.
@@ -969,6 +971,13 @@ Mock.FireEvent("CHAT_MSG_ADDON", "MBS", "1\tPULL\t10184\t7\t1\t7", "PARTY", "Aut
 equal(Mock.now - boss.pullTime, 6, "ecart sous la tolerance ignore")
 Mock.FireEvent("CHAT_MSG_ADDON", "MBS", "1\tPULL\t10184\t1\t1\t1", "PARTY", "Autre-Mock")
 equal(Mock.now - boss.pullTime, 6, "un pull plus tardif ne fait pas reculer le notre")
+-- Combat tout jeune (6 s) : un grand ecart recale (arrivee en retard).
+-- Combat installe (> 30 s) : un grand ecart est ignore, phase comprise.
+Mock.Advance(30)
+local phaseBefore = boss.phase
+Mock.FireEvent("CHAT_MSG_ADDON", "MBS", "1\tPULL\t10184\t600\t2\t600", "PARTY", "Autre-Mock")
+equal(Mock.now - boss.pullTime, 36, "ecart de plus de 30 s ignore sur un combat installe")
+equal(boss.phase, phaseBefore, "et sa phase n'est pas adoptee")
 
 -- Phase recue d'un pair : appliquee, sans echo.
 local sentBefore = #Mock.addonMessages
@@ -1021,8 +1030,23 @@ equal(boss.engaged, nil, "kill recu : rencontre terminee")
 ok(Mock.FindPrinted("kill"), "resume de kill")
 equal(#Mock.addonMessages, 0, "kill synchronise : pas d'echo")
 
--- Arrivee en cours de combat : engage sans le moindre event de combat log.
+-- Boss de raid annonce par un membre alors qu'on est dehors : ignore.
 Mock.addonMessages = {}
+Mock.FireEvent("CHAT_MSG_ADDON", "MBS", "1\tPULL\t10184\t30\t2\t5", "PARTY", "Autre-Mock")
+equal(boss.engaged, nil, "boss de raid hors instance : pas d'engage par synchronisation")
+
+-- Data qui porte son instanceId : un PULL recu depuis une autre instance
+-- est ignore, le kind seul ne suffit pas (LittleWigs extrait en "raid").
+Mock.instance.type = "party"
+Mock.instance.instanceId = 33
+ns.BossTimerData[10184].instanceId = 249
+Mock.FireEvent("CHAT_MSG_ADDON", "MBS", "1\tPULL\t10184\t30\t2\t5", "PARTY", "Autre-Mock")
+equal(boss.engaged, nil, "autre instance que celle de la data : pas d'engage")
+ns.BossTimerData[10184].instanceId = nil
+Mock.instance.instanceId = 0
+
+-- Arrivee en cours de combat : engage sans le moindre event de combat log.
+Mock.instance.type = "raid"
 Mock.FireEvent("CHAT_MSG_ADDON", "MBS", "1\tPULL\t10184\t30\t2\t5", "PARTY", "Autre-Mock")
 equal(boss.engaged, 10184, "engage par synchronisation")
 equal(Mock.now - boss.pullTime, 30, "heure du pull du pair")
@@ -1077,6 +1101,198 @@ Mock.groupSize = 0
 Mock.units.target = nil
 
 --------------------------------------------------------------------------------
+
+suite("BossTimer - durcissement (sync forgee, pont, phases)")
+local function Sync(message)
+    Mock.FireEvent("CHAT_MSG_ADDON", "MBS", message, "PARTY", "Autre-Mock")
+end
+Mock.groupSize = 5
+boss:Disengage("manual")
+
+-- B1 : un elapsed forge (1e308, nan, inf, negatif) est rejete, rien ne boucle.
+Sync("1\tPULL\t10184\t1e308\t1\t0")
+equal(boss.engaged, nil, "PULL elapsed 1e308 rejete")
+Sync("1\tPULL\t10184\tnan\t1\t0")
+equal(boss.engaged, nil, "PULL elapsed nan rejete")
+Sync("1\tPULL\t10184\tinf\t1\t0")
+equal(boss.engaged, nil, "PULL elapsed inf rejete")
+Sync("1\tPULL\t10184\t10\t1\t1e308")
+equal(boss.engaged, nil, "PULL phaseElapsed 1e308 rejete")
+Sync("1\tPULL\t10184\t10\t1e308\t0")
+equal(boss.engaged, nil, "PULL phase 1e308 rejete")
+Sync("1\tPULL\t10184\t10\t2.5\t0")
+equal(boss.engaged, nil, "PULL phase non entiere rejetee")
+Sync("1\tPULL\t10184\t3600\t1\t0")
+equal(boss.engaged, 10184, "PULL elapsed a la borne accepte (timer repetitif rattrape sans boucle)")
+local pullBefore = boss.pullTime
+Sync("1\tPULL\t10184\t1e308\t1\t0")
+equal(boss.pullTime, pullBefore, "PULL forge ne decale pas un engage en cours")
+Sync("1\tPHASE\t10184\t2\tnan")
+equal(boss.phase, 1, "PHASE phaseElapsed nan rejete")
+Sync("1\tPHASE\t10184\t2\t1e308")
+equal(boss.phase, 1, "PHASE phaseElapsed 1e308 rejete")
+Sync("1\tPHASE\t10184\t1e308\t0")
+equal(boss.phase, 1, "PHASE index 1e308 rejete")
+boss:Disengage("manual")
+
+Mock.units.target = { guid = BOSS_GUID, name = "Onyxia", health = 100, healthMax = 100 }
+
+-- I2 : un timer `once` encore a venir apres engage avec elapsed > 0 s'annonce.
+local onceFired = 0
+local onceHandler = function(def) if def.name == "Compte" then onceFired = onceFired + 1 end end
+ns.EventBus:On("BOSS_TIMER_FIRED", onceHandler)
+Sync("1\tPULL\t99001\t3\t1\t3")
+equal(boss.engaged, 99001, "engage par sync sur le conseil de test")
+Mock.Advance(5.5)
+equal(onceFired, 1, "timer once (t=8) engage a elapsed=3 : annonce apres 5 s")
+boss:Disengage("manual")
+
+-- I3 : engage synchronise en phase 3, un seuil de vie ne ramene pas en phase 2.
+Mock.units.target.health = 60
+Sync("1\tPULL\t10184\t30\t3\t5")
+equal(boss.phase, 3, "engage sync en phase 3")
+Mock.Advance(1)
+equal(boss.phase, 3, "seuil de vie de la phase 2 ignore apres engage en phase 3")
+boss:Disengage("manual")
+
+-- I4 : engage par sync hors combat : le wipe est detecte quand meme.
+Mock.units.target = nil
+Mock.units.player.combat = false
+Mock.encounterInProgress = false
+Sync("1\tPULL\t10184\t30\t1\t30")
+equal(boss.engaged, 10184, "engage par sync hors combat")
+ok(boss.wipeSince ~= nil, "verification de wipe armee apres un engage par sync hors combat")
+Mock.Advance(20)
+equal(boss.engaged, nil, "wipe detecte apres engage par sync hors combat")
+boss:Disengage("manual")
+
+-- M1 : phaseTime de la phase 1 suit l'heure du pull d'un engage synchronise.
+Sync("1\tPULL\t10184\t30\t1\t30")
+equal(Mock.now - boss.phaseTime, 30, "phase 1 : phaseTime = heure du pull du pair")
+Sync("1\tPULL\t10184\t36\t1\t36")
+equal(Mock.now - boss.phaseTime, 36, "ShiftPull decale aussi phaseTime en phase 1")
+boss:Disengage("manual")
+
+-- D1 : sans combat log, la mort du boss vue par PollHealth est un kill.
+Sync("1\tPULL\t10184\t30\t1\t30")
+equal(boss.engaged, 10184, "engage pour la mort sans combat log")
+Mock.units.target = { guid = BOSS_GUID, name = "Onyxia", health = 0, healthMax = 100, dead = true }
+local printedBefore = #Mock.printed
+boss:PollHealth()
+equal(boss.engaged, nil, "boss mort vu par PollHealth : fin de rencontre")
+local killLine = Mock.printed[printedBefore + 1] or ""
+ok(killLine:find("|cff00ff00kill|r", 1, true) ~= nil, "resume : kill, pas wipe")
+Mock.units.target = nil
+boss:Disengage("manual")
+
+-- D1b : rencontre a deux boss, le premier meurt hors de l'unite suivie.
+Sync("1\tPULL\t99001\t10\t1\t10")
+equal(boss.engaged, 99001, "engage du conseil de test")
+Mock.units.target = { guid = "Creature-0-1-2-3-99002-000004", name = "B", health = 50, healthMax = 100 }
+boss:PollHealth()
+equal(boss.bossUnit, "target", "unite suivie : le boss B vivant")
+Mock.units.focus = { guid = "Creature-0-1-2-3-99001-000003", name = "A", health = 0,
+                     healthMax = 100, dead = true }
+boss:PollHealth()
+equal(boss.engaged, 99001, "A mort, B vivant : la rencontre continue")
+Mock.units.focus = nil
+Mock.units.target.dead, Mock.units.target.health = true, 0
+boss:PollHealth()
+equal(boss.engaged, nil, "B mort aussi : kill, A deja compte hors de l'unite suivie")
+Mock.units.target = nil
+boss:Disengage("manual")
+
+-- D2 : une erreur pendant une application de sync ne bloque pas l'anti-echo.
+local quietOk = pcall(boss.Quietly, boss, function() error("boom") end)
+ok(not quietOk and not boss.syncing, "Quietly : erreur remontee, drapeau syncing rendu")
+equal(select(2, boss:Quietly(function(_, a, b) return a, b end, 1, 2)), 2,
+      "Quietly : valeurs de retour transmises")
+
+-- D3 : world boss engage par un membre sur une autre carte : ignore.
+local savedMap = _G.C_Map
+local memberMap = 2
+_G.C_Map = { GetBestMapForUnit = function(unit) return unit == "player" and 1 or memberMap end }
+Mock.units.party1 = { guid = "Player-1-0000AAAA", name = "Autre" }
+Sync("1\tPULL\t12397\t10\t1\t10")
+equal(boss.engaged, nil, "PULL de world boss depuis une autre carte : ignore")
+memberMap = 1
+Sync("1\tPULL\t12397\t10\t1\t10")
+equal(boss.engaged, 12397, "PULL de world boss depuis la meme carte : engage")
+boss:Disengage("manual")
+_G.C_Map = savedMap
+Mock.units.party1 = nil
+
+-- D4 : un ticker en erreur s'arrete au lieu de lever a chaque tick.
+local tickerRuns = 0
+ns.Scheduler:Repeat("Test_ErreurTicker", 1, function()
+    tickerRuns = tickerRuns + 1
+    error("boom")
+end)
+pcall(Mock.Advance, 1.2)
+pcall(Mock.Advance, 3)
+equal(tickerRuns, 1, "ticker en erreur : une seule execution")
+ok(not ns.Scheduler:IsScheduled("Test_ErreurTicker"), "ticker en erreur : cle liberee")
+
+-- M2 : un trou dans les nameplates n'arrete pas la recherche du boss.
+local hadPlates = ns.has.namePlateUnits
+ns.has.namePlateUnits = true
+Mock.FireCombatLog("SPELL_CAST_SUCCESS", BOSS_GUID, PLAYER_GUID, 12345)
+equal(boss.engaged, 10184, "engage pour le test des nameplates")
+boss.bossUnit = nil
+Mock.units.nameplate3 = { guid = BOSS_GUID, name = "Onyxia", health = 100, healthMax = 100 }
+equal(boss:ResolveBossUnit(), "nameplate3", "boss trouve apres des nameplates absentes")
+Mock.units.nameplate3 = nil
+ns.has.namePlateUnits = hadPlates
+boss:Disengage("manual")
+
+-- B2 : valeurs secretes (retail 12.x) : aucune erreur, aucun seuil evalue.
+local realIsSecret = ns.IsSecret
+Mock.FireCombatLog("SPELL_CAST_SUCCESS", BOSS_GUID, PLAYER_GUID, 12345)
+Mock.units.target = { guid = BOSS_GUID, name = "Onyxia", health = 10, healthMax = 100 }
+ns.IsSecret = function(value) return value == 100 end
+local pollOk = pcall(boss.PollHealth, boss)
+ns.IsSecret = realIsSecret
+ok(pollOk, "PollHealth : vie max secrete, pas d'erreur")
+equal(boss.phase, 1, "vie secrete : aucun seuil evalue")
+local emoteOk = pcall(boss.OnEmote, boss, "CHAT_MSG_RAID_BOSS_EMOTE", "rugit")
+ok(emoteOk, "OnEmote ne plante pas")
+ns.IsSecret = function(value) return value == "secret" end
+equal(pcall(boss.OnEmote, boss, "CHAT_MSG_RAID_BOSS_EMOTE", "secret"), true, "OnEmote : texte secret ignore")
+ns.IsSecret = realIsSecret
+Mock.units.target = nil
+boss:Disengage("manual")
+
+-- /mbs boss dit quand le combat log est indisponible.
+local hadCombatLog = ns.has.combatLog
+ns.has.combatLog = false
+local statusText = table.concat(boss:StatusLines(), "\n")
+ok(statusText:find("indisponible", 1, true) ~= nil, "statut : combat log indisponible signale")
+ns.has.combatLog = hadCombatLog
+
+-- I5 : DBM actuel emet DBM_TimerBegin ; une seule barre si les deux arrivent.
+bridge:Clear()
+ok(Mock.FireDBM("DBM_TimerBegin", "TimerBegin1", "Souffle", 20, "icon") > 0, "callback DBM_TimerBegin pose")
+equal(ns.Bars.groups["BossTimer_Bridge"]:GetBar("dbm:TimerBegin1").duration, 20, "barre issue de DBM_TimerBegin")
+Mock.FireDBM("DBM_TimerStart", "TimerBegin1", "Souffle", 20, "icon")
+equal(bridge:Count(), 1, "TimerBegin + TimerStart de meme id : une seule barre")
+bridge:Disable()
+equal(#Mock.bossMods.dbm.DBM_TimerBegin, 0, "DBM_TimerBegin desinscrit au Disable")
+equal(#Mock.bossMods.dbm.DBM_TimerStart, 0, "DBM_TimerStart desinscrit au Disable")
+bridge:Enable()
+equal(#Mock.bossMods.dbm.DBM_TimerBegin, 1, "DBM_TimerBegin reinscrit au Enable")
+bridge:Clear()
+
+-- Mineur : /mbs test boss coupe pendant le test ne laisse pas ns.testMode a vrai.
+boss:TestBoss(10184)
+ok(ns.testMode, "test boss : mode test actif")
+boss:OnDisable()
+equal(ns.testMode, false, "module coupe pendant le test : testMode remis a faux")
+boss:OnEnable()
+Mock.groupSize = 0
+
+--------------------------------------------------------------------------------
+
+Mock.instance.type = "none"
 
 suite("Alertes")
 -- Le boss timer et le swing timer pilotent aussi le combat log : on les eteint
@@ -1661,7 +1877,12 @@ equal(rot:Holder("target|17086"), "Heal", "ce n'est pas ton tour : l'alerte doit
 
 -- Mais pas indefiniment : le designe peut etre mort, silence ou hors de portee.
 -- Un kick manque coute plus cher qu'un kick en double.
-Mock.Advance(1.5)
+-- L'alerte reevalue plusieurs fois par seconde : on rejoue ce rythme (un silence
+-- de plus de 0.5 s ferait repartir la retenue, cf. I2).
+for _ = 1, 15 do
+    Mock.Advance(0.1)
+    rot:Holder("target|17086")
+end
 equal(rot:Holder("target|17086"), nil,
     "l'incantation dure toujours : la rotation rend la main a tout le monde")
 equal(rot:Holder("target|18435"), "Heal", "nouvelle incantation : l'attente repart de zero")
@@ -1787,6 +2008,236 @@ ns:SetModuleEnabled("interruptRotation", false)
 equal(rot.listFrame:IsShown(), false, "module eteint : cadre masque")
 Mock.FireCombatLog("SPELL_CAST_SUCCESS", "Player-0-0002", BOSS_GUID, COUNTERSPELL)
 equal(rot.lastCaster, nil, "et plus personne n'ecoute le combat log")
+
+--------------------------------------------------------------------------------
+
+suite("CD Tracker / rotation : correctifs")
+
+do
+    local cdm = ns:GetModule("cdTracker")
+    local rotm = ns:GetModule("interruptRotation")
+    local KICK_ID, COUNTER_ID, KICK_RANK5 = 1766, 2139, 11297
+    local ME_NAME = "Testeur"
+
+    local function Announce(sender, spellId, remaining, duration)
+        Mock.FireEvent("CHAT_MSG_ADDON", "MBS",
+            ("1\tCD\t%d\t%s\t%s\tinterrupt"):format(spellId, remaining, duration), "PARTY", sender)
+    end
+    local function SentContains(text)
+        for i = 1, #Mock.addonMessages do
+            if Mock.addonMessages[i].message:find(text, 1, true) then return true end
+        end
+        return false
+    end
+
+    Mock.units.party1 = { guid = "Player-0-0002", name = "Tank" }
+    Mock.units.party2 = { guid = "Player-0-0003", name = "Heal" }
+    Mock.groupSize = 3
+    Mock.inRaid = false
+    Mock.cooldowns[KICK_ID] = nil
+    ns:SetModuleEnabled("cdTracker", true)
+    ns:SetModuleEnabled("interruptRotation", true)
+    Mock.Advance(4)
+    Announce("Heal", KICK_ID, 0, 0)
+    Announce("Tank", COUNTER_ID, 0, 0)
+    Mock.FireEvent("GROUP_ROSTER_UPDATE")
+    rotm:Reset()
+
+    --- B3 : un kick de rang 5 (meme nom, autre id) est reconnu et ramene au rang 1.
+    Mock.spells[KICK_RANK5] = { name = "Kick", icon = "icon-1766" }
+    Mock.FireCombatLog("SPELL_CAST_SUCCESS", "Player-0-0003", BOSS_GUID, KICK_RANK5)
+    equal(rotm.lastCaster, "Heal", "B3 : Kick rang 5 d'un pair fait tourner la file")
+    equal(rotm.lastCastSpell, KICK_ID, "B3 : normalise sur l'id de rang 1")
+    rotm:Reset()
+    Mock.addonMessages = {}
+    Mock.cooldowns[KICK_ID] = { start = Mock.now, duration = 15 }
+    Mock.FireCombatLog("SPELL_CAST_SUCCESS", PLAYER_GUID, BOSS_GUID, KICK_RANK5)
+    Mock.Advance(0.5)
+    ok(SentContains("\tCD\t" .. KICK_ID .. "\t"), "B3 : son propre Kick rang 5 est annonce, avec l'id de rang 1")
+    Mock.cooldowns[KICK_ID] = nil
+    cdm:ReadOwn(KICK_ID, "interrupt")
+    Mock.spells[KICK_RANK5] = nil
+
+    --- I2 : une retenue perimee repart de zero meme avec la meme cle.
+    rotm:Reset()
+    equal(rotm:Holder("target|1"), "Heal", "I2 : premiere retenue")
+    Mock.Advance(1.3)
+    equal(rotm:Holder("target|1"), "Heal", "I2 : retenue perimee (silence > 0.5 s), elle repart")
+    for _ = 1, 15 do Mock.Advance(0.1); rotm:Holder("target|1") end
+    equal(rotm:Holder("target|1"), nil, "I2 : evaluee en continu, la main est rendue apres le delai")
+    rotm:Reset()
+
+    --- m1 : un joueur mort n'est jamais designe.
+    equal(rotm:Designated().unit, "Heal", "m1 : Heal designe")
+    Mock.units.party2.dead = true
+    equal(rotm:Designated().unit, "Tank", "m1 : Heal mort, le tour passe")
+    Mock.units.party2.dead = nil
+
+    --- m4 : sans annonce de ses cooldowns, aucune rotation.
+    ok(rotm:IsActive(), "m4 : rotation active")
+    ns.db.modules.cdTracker.broadcast = false
+    equal(rotm:IsActive(), false, "m4 : broadcast off, le client ne se compte pas")
+    ns.db.modules.cdTracker.broadcast = true
+
+    --- m3 : champs non bornes rejetes.
+    Mock.FireEvent("CHAT_MSG_ADDON", "MBS", "1\tCD\t" .. KICK_ID .. "\t1e999\t15\tinterrupt", "PARTY", "Newbie")
+    ok(not cdm:Knows("Newbie", KICK_ID), "m3 : un restant infini est rejete")
+    Mock.FireEvent("CHAT_MSG_ADDON", "MBS", "1\tCD\t" .. KICK_ID .. "\tnan\t15\tinterrupt", "PARTY", "Newbie")
+    ok(not cdm:Knows("Newbie", KICK_ID), "m3 : nan est rejete")
+    Mock.FireEvent("CHAT_MSG_ADDON", "MBS", "1\tCD\t" .. KICK_ID .. "\t5\t3601\tinterrupt", "PARTY", "Newbie")
+    ok(not cdm:Knows("Newbie", KICK_ID), "m3 : une duree hors [0, 3600] est rejetee")
+    Announce("Newbie", KICK_ID, 5, 15)
+    ok(cdm:Knows("Newbie", KICK_ID), "m3 : un message valide passe")
+    cdm:ForgetKnown("Newbie", KICK_ID)
+
+    --- I3 : un sort perdu est oublie, ici comme chez les pairs.
+    ok(cdm:Knows("Heal", KICK_ID), "I3 : Heal connu")
+    Mock.FireEvent("CHAT_MSG_ADDON", "MBS", "1\tCDLOST\t" .. KICK_ID, "PARTY", "Heal")
+    ok(not cdm:Knows("Heal", KICK_ID), "I3 : CDLOST retire le sort chez le pair")
+    equal(#rotm:Order(), 2, "I3 : et il sort de la rotation (Tank + moi)")
+    Announce("Heal", KICK_ID, 0, 0)
+    Mock.addonMessages = {}
+    Mock.knownSpells[KICK_ID] = nil
+    cdm:SPELLS_CHANGED()
+    ok(not SentContains("\tCDLOST\t" .. KICK_ID), "I3 : pas de verdict pendant le rechargement du grimoire")
+    -- Grimoire vide un instant puis recharge : aucune perte annoncee.
+    Mock.knownSpells[KICK_ID] = true
+    cdm:SPELLS_CHANGED()
+    Mock.Advance(4)
+    ok(not SentContains("\tCDLOST\t" .. KICK_ID), "I3 : grimoire transitoire, aucun CDLOST")
+    Mock.knownSpells[KICK_ID] = nil
+    cdm:SPELLS_CHANGED()
+    Mock.Advance(4)
+    ok(not cdm:Knows(ME_NAME, KICK_ID), "I3 : spe changee, son propre kick n'est plus connu")
+    ok(SentContains("\tCDLOST\t" .. KICK_ID), "I3 : CDLOST est envoye")
+    Mock.knownSpells[KICK_ID] = true
+    cdm:SPELLS_CHANGED()
+    Mock.Advance(4)
+    cdm:ReadOwn(KICK_ID, "interrupt")
+    ok(cdm:Knows(ME_NAME, KICK_ID), "I3 : sort retrouve, de nouveau connu")
+    -- Annonce coupee apres avoir annonce le kick : le retrait part quand meme.
+    cdm:Broadcast(KICK_ID, 0, 15, "interrupt")
+    ns.db.modules.cdTracker.broadcast = false
+    local function LoseAndRegainKick()
+        Mock.addonMessages = {}
+        Mock.knownSpells[KICK_ID] = nil
+        cdm:SPELLS_CHANGED()
+        Mock.Advance(4)
+        local sent = SentContains("\tCDLOST\t" .. KICK_ID)
+        Mock.knownSpells[KICK_ID] = true
+        cdm:SPELLS_CHANGED()
+        Mock.Advance(4)
+        cdm:ReadOwn(KICK_ID, "interrupt")
+        return sent
+    end
+    ok(LoseAndRegainKick(), "I3 : sort annonce puis annonce coupee, CDLOST envoye")
+    -- Jamais annonce depuis : les pairs ne le connaissent pas, aucun CDLOST.
+    ok(not LoseAndRegainKick(), "I3 : sort jamais annonce, aucun CDLOST")
+    ns.db.modules.cdTracker.broadcast = true
+
+    --- I1 : le relais s'enregistre avec la signature point de la lib.
+    local registered = {}
+    local fakeLib = {
+        RegisterCallback = function(object, event, name)
+            if type(object) ~= "table" or type(object[name]) ~= "function" then return 3 end
+            registered[#registered + 1] = { object = object, event = event, name = name }
+            return true
+        end,
+        UnregisterCallback = function(object, event, name)
+            for i = #registered, 1, -1 do
+                local r = registered[i]
+                if r.object == object and r.event == event and r.name == name then
+                    table.remove(registered, i)
+                end
+            end
+        end,
+        GetCooldownStatusFromCooldownInfo = function(info)
+            return false, 0.5, info.timeLeft, 1, 0, 0, 0, info.duration
+        end,
+    }
+    local savedStub, savedBuild = _G.LibStub, _G.GetBuildInfo
+    _G.LibStub = { GetLibrary = function() return fakeLib end }
+    equal(cdm:HookLib(), true, "I1 : la lib accepte le relais")
+    equal(#registered, 1, "I1 : un seul abonnement")
+    equal(registered[1] and registered[1].event, "CooldownUpdate", "I1 : evenement CooldownUpdate")
+    equal(cdm:Status().libWhy, "active", "I1 : active")
+    registered[1].object[registered[1].name]("party1", KICK_ID, { timeLeft = 10, duration = 30 })
+    equal(cdm:Remaining("Tank", KICK_ID), 10, "I1 : le rappel SANS self alimente le magasin")
+    cdm:UnhookLib()
+    equal(#registered, 0, "I1 : desabonnement")
+    _G.GetBuildInfo = function() return "12.0.0", "1", "x", 120100 end
+    equal(cdm:HookLib(), false, "I1 : toc > 119999, la lib est inerte, rien n'est enregistre")
+    ok(cdm:Status().libWhy:find("inerte", 1, true) ~= nil, "I1 : le statut dit inerte")
+    equal(#registered, 0, "I1 : aucun abonnement sur lib inerte")
+    _G.GetBuildInfo, _G.LibStub = savedBuild, savedStub
+    cdm:UnhookLib()
+    cdm:Clear("Tank", KICK_ID)
+
+    --- B2 / B1 : sans combat log, le cast propre se lit sur UNIT_SPELLCAST_SUCCEEDED.
+    ns.has.combatLog = false
+    ns:SetModuleEnabled("interruptRotation", false)
+    ns:SetModuleEnabled("cdTracker", false)
+    ns:SetModuleEnabled("cdTracker", true)
+    ns:SetModuleEnabled("interruptRotation", true)
+    Mock.Advance(4)
+    Announce("Heal", KICK_ID, 0, 0)
+    Announce("Tank", COUNTER_ID, 0, 0)
+    rotm:Reset()
+
+    Mock.FireCombatLog("SPELL_CAST_SUCCESS", "Player-0-0003", BOSS_GUID, KICK_ID)
+    equal(rotm.lastCaster, nil, "B2 : le combat log n'est pas ecoute")
+
+    Mock.addonMessages = {}
+    Mock.cooldowns[KICK_ID] = { start = Mock.now, duration = 15 }
+    Mock.FireEvent("UNIT_SPELLCAST_SUCCEEDED", "player", "cast-1", KICK_ID)
+    Mock.Advance(0.5)
+    ok(SentContains("\tCD\t" .. KICK_ID .. "\t15\t15\t"), "B2 : le cast propre est annonce via UNIT_SPELLCAST_SUCCEEDED")
+    equal(rotm.lastCaster, ME_NAME, "B2 : la rotation avance sur son propre cast")
+    Mock.FireEvent("UNIT_SPELLCAST_SUCCEEDED", "party1", "cast-2", KICK_ID)
+    equal(rotm.lastCaster, ME_NAME, "B2 : le cast d'une autre unite est ignore")
+
+    -- Un pair annonce un kick tout juste lance : la file avance. Une
+    -- re-annonce en cours de recharge ne la fait pas avancer.
+    Announce("Heal", KICK_ID, 15, 15)
+    equal(rotm.lastCaster, "Heal", "B2 : l'annonce fraiche d'un pair fait avancer la file")
+    Announce("Tank", COUNTER_ID, 20, 24)
+    equal(rotm.lastCaster, "Heal", "B2 : une re-annonce en cours de recharge n'avance pas la file")
+
+    -- B1 : cooldown secret. Rien n'est compare, la duree apprise est annoncee,
+    -- et la sortie de combat relit.
+    Announce("Heal", KICK_ID, 0, 0)
+    Mock.cooldowns[KICK_ID] = nil
+    cdm:ReadOwn(KICK_ID, "interrupt")          -- duree 15 apprise hors combat... (cooldown nul : rien)
+    Mock.cooldowns[KICK_ID] = { start = Mock.now, duration = 15 }
+    cdm:ReadOwn(KICK_ID, "interrupt")          -- lecture lisible : duree apprise
+    local SECRET = -777
+    local savedIsSecret = ns.IsSecret
+    ns.IsSecret = function(value) return value == SECRET end
+    Mock.cooldowns[KICK_ID] = { start = SECRET, duration = SECRET }
+    local r, d, secret = cdm:ReadOwn(KICK_ID, "interrupt")
+    ok(r == nil and d == nil and secret == true, "B1 : un cooldown secret n'est ni compare ni enregistre")
+    equal(cdm:Broadcast(KICK_ID, SECRET, SECRET, "interrupt"), false, "B1 : jamais de valeur secrete dans un message")
+    Mock.addonMessages = {}
+    local okCall = pcall(function()
+        Mock.FireEvent("UNIT_SPELLCAST_SUCCEEDED", "player", "cast-3", KICK_ID)
+        Mock.Advance(0.5)
+    end)
+    ok(okCall, "B1 : le callback du scheduler ne leve pas sur cooldown secret")
+    ok(SentContains("\tCD\t" .. KICK_ID .. "\t15\t15\t"), "B1 : la duree apprise est annoncee")
+    Mock.cooldowns[KICK_ID] = { start = Mock.now, duration = 15 }
+    ns.IsSecret = savedIsSecret
+    Mock.addonMessages = {}
+    Mock.FireEvent("PLAYER_REGEN_ENABLED")
+    ok(SentContains("\tCD\t" .. KICK_ID .. "\t"), "B1 : sortie de combat, le cooldown est relu et reannonce")
+
+    --- Nettoyage.
+    Mock.cooldowns[KICK_ID] = nil
+    ns.has.combatLog = true
+    ns:SetModuleEnabled("interruptRotation", false)
+    ns:SetModuleEnabled("cdTracker", false)
+    Mock.units.party1, Mock.units.party2 = nil, nil
+    Mock.groupSize = 0
+end
 
 --------------------------------------------------------------------------------
 

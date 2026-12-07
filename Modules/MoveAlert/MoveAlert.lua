@@ -47,6 +47,11 @@ local M = ns:NewModule("moveAlert", {
     }),
 })
 M.title = "Alerte Move (GTFO)"
+-- Les degats subis ne se lisent que dans le combat log : sans lui (retail
+-- 12.x), le module n'a aucune source.
+if not ns.has.combatLog then
+    M.unavailable = "combat log inaccessible aux addons"
+end
 
 local ALERT_KEY  = "move"
 local ANCHOR_KEY = "MoveAlert_Display"
@@ -210,7 +215,9 @@ end
 -- moindre attaque de boss ferait hurler l'addon.
 function M:OnDamage(spellId, spellName, amount, periodic)
     local config = self:GetConfig()
-    if not config or not spellId then return false end
+    -- 0 : spellId non renseigne par le combat log (premiers builds Classic). Le
+    -- memoriser ferait de chaque coup une zone.
+    if not config or not spellId or spellId == 0 then return false end
     if config.ignored[spellId] then return false end
 
     -- La data livree vaut liste personnelle : elle a deja fait la preuve

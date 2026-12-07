@@ -222,6 +222,11 @@ function M:Record(unit, spellId, remaining, duration, source, kind)
     remaining = tonumber(remaining) or 0
     duration = tonumber(duration) or 0
     if not spellId then return false end
+    -- inf / nan : ne jamais laisser une valeur non finie entrer dans le magasin.
+    if remaining ~= remaining or duration ~= duration
+        or remaining == math.huge or duration == math.huge then
+        return false
+    end
 
     local trust = TRUST[source] or 0
     local byUnit = tracked[unit]
@@ -342,6 +347,17 @@ function M:NoteKnown(unit, spellId)
     return true
 end
 
+--- Oublie un sort que ce joueur n'a plus (changement de spe ou de talents).
+function M:ForgetKnown(unit, spellId)
+    local byUnit = self.known[unit]
+    if not byUnit or not byUnit[spellId] then return false end
+    byUnit[spellId] = nil
+    if not next(byUnit) then self.known[unit] = nil end
+    self:Clear(unit, spellId)
+    ns.EventBus:Fire("CD_KNOWN_CHANGED", unit, spellId)
+    return true
+end
+
 --- Sorts qu'on sait possedes par ce joueur, parce qu'il les a annonces.
 -- La rotation d'interrupt (phase 6) s'en sert pour savoir QUI porte un kick
 -- sans fouiller dans le magasin : le magasin ne contient que des cooldowns en
@@ -415,15 +431,67 @@ end
 -- Ses propres cooldowns
 --------------------------------------------------------------------------------
 
+-- Derniere duree lisible de chaque sort propre, apprise hors combat. En combat
+-- (retail 12.x) le cooldown est secret : c'est la duree qu'on annonce sans la
+-- lire. Gardee par personnage (talents compris) pour survivre au /reload.
+local function LearnedDurations()
+    local char = ns.char
+    if not char then return {} end
+    char.cdLearned = char.cdLearned or {}
+    return char.cdLearned
+end
+
+--- Sorts annonces au groupe au moins une fois, [spellId] = true. Garde le
+-- droit d'envoyer CDLOST apres un /reload, meme si l'annonce a ete coupee.
+local function AnnouncedSpells()
+    local char = ns.char
+    if not char then return {} end
+    char.cdAnnounced = char.cdAnnounced or {}
+    return char.cdAnnounced
+end
+
+-- Repli quand rien n'a encore ete appris (premier kick apres login, cle M+ ou
+-- la restriction ne tombe jamais) : cooldown de base des interrupts.
+-- Une estimation, annoncee comme telle et corrigee a la sortie de combat.
+-- Les ids sont ceux de la table (rang 1), jamais ceux du rang lance.
+local BASE_COOLDOWN
+if ns.isRetail then
+    BASE_COOLDOWN = {
+        [6552] = 15, [1766] = 15, [2139] = 24, [57994] = 12, [15487] = 45,
+        [106839] = 15, [96231] = 15, [31935] = 15, [47528] = 15, [147362] = 24,
+        [187707] = 15, [19647] = 24, [119910] = 24, [132409] = 24, [116705] = 15,
+        [183752] = 15, [351338] = 20,
+    }
+else
+    -- Contenu Classic (WoW Forever en tete), relevé wow-forever.gg : Kick et
+    -- Pummel 10 s, Shield Bash 12 s, Counterspell 30 s, Earth Shock 6 s,
+    -- Feral Charge 15 s. Silence et Spell Lock : non releves, pas d'estimation.
+    BASE_COOLDOWN = {
+        [1766] = 10, [6552] = 10, [72] = 12, [2139] = 30, [8042] = 6, [16979] = 15,
+    }
+end
+
 --- Lit un cooldown chez soi et l'enregistre. C'est la seule lecture exacte que
 -- le client autorise, et elle ne coute rien.
+-- Cooldown secret (combat, retail 12.x) : rien n'est compare ni enregistre.
+-- Retours : remaining, duration ; `nil, nil, true` quand la valeur est secrete
+-- (la relecture se fait a PLAYER_REGEN_ENABLED).
 function M:ReadOwn(spellId, kind)
-    local start, duration = ns.GetSpellCooldown(spellId)
+    local start, duration, _, isActive, isOnGCD = ns.GetSpellCooldown(spellId)
     if not start then return nil end
     local me = UnitFullName("player")
     if not me then return nil end
 
     self:NoteKnown(me, spellId)
+
+    if ns.IsSecret(start) or ns.IsSecret(duration) then
+        if isActive == false or isOnGCD == true then
+            self:Record(me, spellId, 0, 0, "self", kind)
+            return 0, 0
+        end
+        self.pendingReread = true
+        return nil, nil, true
+    end
 
     -- Le GCD n'est pas un cooldown : l'annoncer ferait clignoter la liste a
     -- chaque sort lance. Meme regle que ns.GetSpellRemaining.
@@ -432,6 +500,7 @@ function M:ReadOwn(spellId, kind)
         return 0, 0
     end
 
+    LearnedDurations()[spellId] = duration
     local remaining = start + duration - GetTime()
     if remaining < 0 then remaining = 0 end
     self:Record(me, spellId, remaining, duration, "self", kind)
@@ -452,6 +521,14 @@ end
 function M:Broadcast(spellId, remaining, duration, kind)
     local config = self:GetConfig()
     if not config or config.broadcast == false then return false end
+    -- Une valeur secrete ne part jamais dans un message addon.
+    if type(remaining) ~= "number" or type(duration) ~= "number"
+        or ns.IsSecret(remaining) or ns.IsSecret(duration) then
+        return false
+    end
+    -- Retenu pour CDLOST : un sort annonce une fois doit pouvoir etre retire,
+    -- meme si l'annonce a ete coupee depuis.
+    AnnouncedSpells()[spellId] = true
     -- Les durees partent en entiers : un message addon est limite a 255 octets
     -- et une decimale sur un cooldown de 15 s n'interesse personne.
     return Comm:Send("CD", spellId, math.floor(remaining + 0.5),
@@ -500,13 +577,73 @@ end
 -- Reception
 --------------------------------------------------------------------------------
 
+-- Borne un champ numerique d'un message recu : fini et dans [0, MAX_FIELD].
+-- Une heure : couvre les plus longs cooldowns (rez de combat, Reincarnation).
+local MAX_FIELD = 3600
+-- Sorts distincts retenus par joueur : un message forge ne remplit pas la
+-- memoire ni la liste des porteurs de la rotation.
+local MAX_KNOWN_PER_UNIT = 16
+
+-- Ensemble des sorts suivis, toutes classes : un spellId recu hors de cette
+-- liste n'a rien a faire dans le magasin. Construit au premier message, quand
+-- toute la data est chargee.
+local trackedSpellSet
+
+local function IsTrackedSpell(spellId)
+    if not trackedSpellSet then
+        trackedSpellSet = {}
+        for _, list in pairs(ns.InterruptSpells or {}) do
+            for i = 1, #list do trackedSpellSet[list[i]] = true end
+        end
+        for _, list in pairs(ns.CDTrackerData) do
+            for i = 1, #list do
+                if list[i].spellId then trackedSpellSet[list[i].spellId] = true end
+            end
+        end
+    end
+    return trackedSpellSet[spellId] == true
+end
+
+local function CountKnown(byUnit)
+    local count = 0
+    for _ in pairs(byUnit or {}) do count = count + 1 end
+    return count
+end
+
+local function Bounded(value)
+    value = tonumber(value)
+    if not value or value ~= value or value < 0 or value > MAX_FIELD then return nil end
+    return value
+end
+
 function M:OnCooldownMessage(sender, spellId, remaining, duration, kind)
     spellId = tonumber(spellId)
-    if not spellId then return end
+    if not spellId or not IsTrackedSpell(spellId) then return end
+    remaining, duration = Bounded(remaining), Bounded(duration)
+    if not remaining or not duration then return end
+    if not COLORS[kind] then kind = nil end
     sender = self:Canonical(sender)
+    if not self:Knows(sender, spellId)
+        and CountKnown(self.known[sender]) >= MAX_KNOWN_PER_UNIT then
+        return
+    end
     self:NoteKnown(sender, spellId)
-    self:Record(sender, spellId, tonumber(remaining) or 0, tonumber(duration) or 0,
-        "mbs", kind)
+    local previous = self:Remaining(sender, spellId)
+    local recorded = self:Record(sender, spellId, remaining, duration, "mbs", kind)
+    -- Un kick qui vient de partir est annonce avec un restant proche de sa
+    -- duree. Une re-annonce en cours de recharge (CDREQ, arrivee dans le
+    -- groupe) n'est pas un cast : elle ne doit pas faire avancer la rotation.
+    if recorded and remaining > 0 and duration - remaining <= 2
+        and (previous == nil or previous <= 0) then
+        ns.EventBus:Fire("CD_PEER_CAST", sender, spellId, remaining, duration)
+    end
+end
+
+--- Un pair ne possede plus ce sort : il l'annonce lui-meme (`CDLOST`).
+function M:OnLostMessage(sender, spellId)
+    spellId = tonumber(spellId)
+    if not spellId or not IsTrackedSpell(spellId) then return end
+    self:ForgetKnown(self:Canonical(sender), spellId)
 end
 
 --------------------------------------------------------------------------------
@@ -521,25 +658,70 @@ end
 local CombatLogGetCurrentEventInfo = CombatLogGetCurrentEventInfo
 local playerGUID
 
+--- Sort suivi correspondant a un cast. Compare l'id exact, puis le NOM : en
+-- classic un sort a un id par rang, et la table ne porte que l'id du rang 1
+-- (Kick rang 5 = 11297, meme nom).
+function M:MatchOwnSpell(spellId, spellName)
+    local spells = self.mySpells
+    if not spells then return nil end
+    for i = 1, #spells do
+        if spells[i].spellId == spellId then return spells[i] end
+    end
+    spellName = spellName or ns.GetSpellName(spellId)
+    if not spellName then return nil end
+    for i = 1, #spells do
+        local entry = spells[i]
+        entry.name = entry.name or ns.GetSpellName(entry.spellId)
+        if entry.name == spellName then return entry end
+    end
+    return nil
+end
+
+--- Son propre cast d'un sort suivi : relire le cooldown puis l'annoncer.
+-- Chemin commun au combat log et a UNIT_SPELLCAST_SUCCEEDED. Les ids sont ceux
+-- de l'entree (rang 1), jamais celui du rang lance.
+function M:OnOwnCast(entry)
+    local spellId, kind = entry.spellId, entry.kind
+    -- Le cooldown n'est pas encore arme a l'instant du cast.
+    self:Schedule("read_" .. spellId, READ_DELAY, function()
+        local remaining, duration, secret = self:ReadOwn(spellId, kind)
+        if secret then
+            -- Cooldown illisible (combat, retail 12.x) : on annonce la duree
+            -- apprise hors combat, corrigee a la sortie de combat.
+            local source = "self"
+            duration = LearnedDurations()[spellId]
+            if not duration then
+                duration, source = BASE_COOLDOWN[spellId], "static"
+            end
+            if not duration then
+                ns.Debug("CD Tracker : cooldown secret et duree inconnue pour", spellId)
+                return
+            end
+            remaining = duration
+            local me = UnitFullName("player")
+            if me then self:Record(me, spellId, remaining, duration, source, kind) end
+        end
+        if remaining and remaining > 0 then
+            self:Broadcast(spellId, remaining, duration, kind)
+        end
+    end)
+end
+
 local function OnCombatLog()
-    local _, sub, _, srcGUID, _, _, _, _, _, _, _, spellId = CombatLogGetCurrentEventInfo()
+    local _, sub, _, srcGUID, _, _, _, _, _, _, _, spellId, spellName = CombatLogGetCurrentEventInfo()
     if sub ~= "SPELL_CAST_SUCCESS" or srcGUID ~= playerGUID then return end
 
-    local spells = M.mySpells
-    if not spells then return end
-    for i = 1, #spells do
-        if spells[i].spellId == spellId then
-            local kind = spells[i].kind
-            -- Le cooldown n'est pas encore arme a l'instant du cast.
-            M:Schedule("read_" .. spellId, READ_DELAY, function()
-                local remaining, duration = M:ReadOwn(spellId, kind)
-                if remaining and remaining > 0 then
-                    M:Broadcast(spellId, remaining, duration, kind)
-                end
-            end)
-            return
-        end
-    end
+    local entry = M:MatchOwnSpell(spellId, spellName)
+    if entry then M:OnOwnCast(entry) end
+end
+
+--- Retail 12.x : le combat log est illisible, le cast du joueur se lit sur
+-- UNIT_SPELLCAST_SUCCEEDED (spellId lisible pour "player").
+function M:UNIT_SPELLCAST_SUCCEEDED(_, unit, _, spellId)
+    if ns.IsSecret(unit) or unit ~= "player" then return end
+    if ns.IsSecret(spellId) or type(spellId) ~= "number" then return end
+    local entry = self:MatchOwnSpell(spellId)
+    if entry then self:OnOwnCast(entry) end
 end
 
 --------------------------------------------------------------------------------
@@ -579,6 +761,7 @@ end
 function M:OnLibCooldown(unitId, spellId, cooldownInfo)
     local lib = self.lib
     if not lib then return end
+    if ns.IsSecret(unitId) or ns.IsSecret(spellId) then return end
     local unit = UnitFullName(unitId)
     if not unit then return end
     unit = self:Canonical(unit)
@@ -591,30 +774,51 @@ function M:OnLibCooldown(unitId, spellId, cooldownInfo)
     self:Record(unit, spellId, remaining, duration, "lor")
 end
 
-function M:HookLib()
-    local lib = self:GetLib()
-    self.lib = lib
-    if not lib or not lib.RegisterCallback then return false end
+--- La lib embarquee n'enregistre aucun evenement quand le toc depasse 11.99.99
+-- (LibOpenRaid.lua, `canRegisterEvents`) : elle se charge mais reste muette.
+local function LibIsInert()
+    local toc = select(4, GetBuildInfo())
+    return type(toc) == "number" and toc > 119999
+end
 
-    -- La bibliotheque appelle une METHODE nommee sur l'objet qu'on lui donne :
-    -- on lui passe un relais plutot que le module, pour ne pas lui laisser la
-    -- main sur nos propres champs.
+function M:HookLib()
+    self.lib, self.libInert, self.libWhyFail = nil, nil, nil
+    local lib = self:GetLib()
+    if not lib then return false end
+    if not lib.RegisterCallback then
+        self.libWhyFail = "chargee mais sans RegisterCallback (version inattendue)"
+        return false
+    end
+    if LibIsInert() then
+        self.libInert = true
+        return false
+    end
+
+    -- Signature de la lib : RegisterCallback(addonObject, event, nomDeMethode),
+    -- appel POINT. Elle rappelle ensuite addonObject[nomDeMethode](...) SANS
+    -- self : on lui passe un relais plutot que le module, pour ne pas lui
+    -- laisser la main sur nos propres champs.
     self.libRelay = self.libRelay or {
-        OnCooldownUpdate = function(_, unitId, spellId, cooldownInfo)
+        OnCooldownUpdate = function(unitId, spellId, cooldownInfo)
             M:OnLibCooldown(unitId, spellId, cooldownInfo)
         end,
     }
-    local ok = pcall(lib.RegisterCallback, lib, self.libRelay, "CooldownUpdate", "OnCooldownUpdate")
-    if ok and lib.RequestAllData then pcall(lib.RequestAllData) end
-    return ok and true or false
+    local ok, registered = pcall(lib.RegisterCallback, self.libRelay, "CooldownUpdate", "OnCooldownUpdate")
+    if not ok or registered ~= true then
+        self.libWhyFail = "inscription refusee (" .. tostring(registered) .. ")"
+        return false
+    end
+    self.lib = lib
+    if lib.RequestAllData then pcall(lib.RequestAllData) end
+    return true
 end
 
 function M:UnhookLib()
     local lib = self.lib
     if lib and lib.UnregisterCallback and self.libRelay then
-        pcall(lib.UnregisterCallback, lib, self.libRelay, "CooldownUpdate")
+        pcall(lib.UnregisterCallback, self.libRelay, "CooldownUpdate", "OnCooldownUpdate")
     end
-    self.lib = nil
+    self.lib, self.libInert = nil, nil
 end
 
 --------------------------------------------------------------------------------
@@ -638,6 +842,8 @@ function M:Status()
         -- Pourquoi la lib manque : ce n'est pas la meme chose de ne pas l'avoir
         -- installee et de tourner sur un client ou elle refuse de se charger.
         libWhy   = self.lib and "active"
+            or (self.libInert and "inerte (build > 11.99.99 : la bibliotheque n'ecoute rien)")
+            or (self.libWhyFail and ("presente, " .. self.libWhyFail))
             or (ns.isRetail and "absente (non chargee)" or "absente (ne se charge pas hors retail)"),
     }
 end
@@ -708,9 +914,54 @@ function M:PLAYER_ENTERING_WORLD()
 end
 
 --- Un changement de talents (ou de spec) change la liste des sorts connus.
+-- Un sort perdu est annonce (`CDLOST`) : sans ca, les pairs continuent de
+-- designer un joueur qui n'a plus son interrupt.
+local LOST_CHECK_DELAY = 3
+
 function M:SPELLS_CHANGED()
+    local old = self.mySpells
     self:ForgetMySpells()
     self:ReadAllOwn()
+    if not old then return end
+
+    -- SPELLS_CHANGED tombe aussi pendant un rechargement du grimoire (zone,
+    -- changement de spe), quand il est encore vide. La perte n'est jugee
+    -- qu'une fois le grimoire stable : la liste de reference est celle d'avant
+    -- la premiere salve, le verdict tombe LOST_CHECK_DELAY apres la derniere.
+    self.lostCheckBase = self.lostCheckBase or old
+    self:Schedule("lostCheck", LOST_CHECK_DELAY, function() self:CheckLostSpells() end)
+end
+
+function M:CheckLostSpells()
+    local old = self.lostCheckBase
+    self.lostCheckBase = nil
+    if not old then return end
+    self:ForgetMySpells()
+    local current = {}
+    local spells = self:MySpells()
+    for i = 1, #spells do current[spells[i].spellId] = true end
+    local me = UnitFullName("player")
+    -- Seul un sort deja annonce au groupe est retire : annonce coupee depuis
+    -- le debut, les pairs ne le connaissent pas.
+    for i = 1, #old do
+        local spellId = old[i].spellId
+        if not current[spellId] then
+            if me then self:ForgetKnown(me, spellId) end
+            local announced = AnnouncedSpells()
+            if announced[spellId] then
+                announced[spellId] = nil
+                Comm:Send("CDLOST", spellId)
+            end
+        end
+    end
+end
+
+--- Sorti de combat : relit les cooldowns qui etaient secrets, et corrige ce
+-- qu'on avait annonce a la duree apprise.
+function M:PLAYER_REGEN_ENABLED()
+    if not self.pendingReread then return end
+    self.pendingReread = nil
+    self:BroadcastAll()
 end
 
 --------------------------------------------------------------------------------
@@ -727,7 +978,12 @@ function M:OnEnable()
     playerGUID = UnitGUID("player")
     self:ForgetMySpells()
 
-    self:RegisterRawEvent("COMBAT_LOG_EVENT_UNFILTERED", OnCombatLog)
+    if ns.has.combatLog then
+        self:RegisterRawEvent("COMBAT_LOG_EVENT_UNFILTERED", OnCombatLog)
+    else
+        self:RegisterEvent("UNIT_SPELLCAST_SUCCEEDED")
+    end
+    self:RegisterEvent("PLAYER_REGEN_ENABLED")
     self:RegisterEvent("GROUP_ROSTER_UPDATE")
     self:RegisterEvent("PLAYER_ENTERING_WORLD")
     if ns.EventExists("SPELLS_CHANGED") then
@@ -736,6 +992,7 @@ function M:OnEnable()
 
     Comm:On("CD", function(sender, ...) self:OnCooldownMessage(sender, ...) end)
     Comm:On("CDREQ", function() self:AnswerRequest() end)
+    Comm:On("CDLOST", function(sender, ...) self:OnLostMessage(sender, ...) end)
 
     self:HookLib()
     self:ReadAllOwn()
@@ -753,9 +1010,12 @@ function M:OnDisable()
     self:CancelAllTimers()
     Comm:Off("CD")
     Comm:Off("CDREQ")
+    Comm:Off("CDLOST")
+    self.lostCheckBase = nil
     self:UnhookLib()
     self:ClearAll()
     self.known = {}
+    self.pendingReread = nil
     self:ForgetMySpells()
     self:ForgetRoster()
     lastAnswer = 0

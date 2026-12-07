@@ -95,7 +95,8 @@ local function RunMigrations(global)
         from = from + 1
         global.version = from
     end
-    global.version = DB_VERSION
+    -- Pas de `global.version = DB_VERSION` force ici : une migration echouee
+    -- doit etre retentee au prochain chargement, pas marquee faite.
 end
 
 --------------------------------------------------------------------------------
@@ -138,7 +139,9 @@ function DB:CopyProfile(fromName)
     if not source or source == ns.db then return false end
     local current = self:GetProfileName()
     ns.global.profiles[current] = DeepCopy(source)
-    ns.db = ns.global.profiles[current]
+    -- La source a pu etre ecrite par une version plus ancienne : completee par
+    -- les defauts comme n'importe quel profil charge.
+    ns.db = self:EnsureProfile(current)
     ns.EventBus:Fire("PROFILE_CHANGED", current)
     return true
 end
@@ -169,7 +172,11 @@ end
 function DB:Initialize()
     if self.initialized then return end
 
-    _G.MyBossSuiteDB = CopyDefaults(_G.MyBossSuiteDB, DEFAULTS)
+    -- Une DB existante sans version precede le versionnage : elle doit passer
+    -- par toutes les migrations, pas recevoir la version courante des defauts.
+    local saved = _G.MyBossSuiteDB
+    if type(saved) == "table" and saved.version == nil then saved.version = 0 end
+    _G.MyBossSuiteDB = CopyDefaults(saved, DEFAULTS)
     _G.MyBossSuiteCharDB = _G.MyBossSuiteCharDB or {}
 
     ns.global = _G.MyBossSuiteDB

@@ -93,6 +93,7 @@ local INACTIVITY = { world = 45 }
 local WATCHDOG_INTERVAL = 5
 
 local UnitIsDeadOrGhost = _G.UnitIsDeadOrGhost
+local UnitIsDead = _G.UnitIsDead
 
 local VALID_KINDS = { raid = true, dungeon = true, world = true }
 
@@ -100,6 +101,7 @@ local VALID_KINDS = { raid = true, dungeon = true, world = true }
 -- celle d'un autre joueur ; fenetre pendant laquelle un PULL recu dispense de
 -- repondre a une demande d'etat (sinon 39 reponses a chaque arrivant en raid).
 local SYNC_PULL_TOLERANCE = 1.5
+local SYNC_MAX_SHIFT      = 30
 local SYNC_REPLY_WINDOW   = 2
 local SYNC_REQUEST_THROTTLE = 5
 
@@ -282,6 +284,9 @@ function M:GetPhaseFrame()
         defaultPoint = { "CENTER", "UIParent", "CENTER", 300, 110 },
         test         = function() M:TestPhaseFrame() end,
     })
+
+    -- Rencontre en cours : /mbs lock ne doit pas masquer ce cadre (Anchors).
+    frame.IsBusy = function() return M.engaged ~= nil end
 
     self.phaseFrame = frame
     return frame
@@ -481,9 +486,10 @@ end
 local function NextDelay(def, elapsed)
     local delay = def.time - (elapsed or 0)
     if delay > 0 then return delay end
-    if not def.repeatInterval or def.once then return nil end
-    repeat delay = delay + def.repeatInterval until delay > 0
-    return delay
+    local interval = def.repeatInterval
+    if not interval or def.once or interval <= 0 then return nil end
+    -- Arithmetique, pas de boucle : un `elapsed` forge ne doit pas figer le client.
+    return delay + (math.floor(-delay / interval) + 1) * interval
 end
 
 --------------------------------------------------------------------------------
@@ -725,10 +731,11 @@ function M:Engage(npcId, guid, sync)
 
     -- Une rencontre signalee par le client sans data, puis un boss connu qui
     -- agit : on monte en gamme sans perdre l'heure du pull.
-    local keepPull
+    local keepPull, wasCheckingWipe
     if self.engaged then
         if not self.generic then return end
         keepPull = self.pullTime
+        wasCheckingWipe = self.wipeSince ~= nil
         self:Disengage("upgrade")
     end
 
@@ -746,6 +753,7 @@ function M:Engage(npcId, guid, sync)
     self.phase         = nil
     self.phaseTime     = self.pullTime
     self.lastHealthPct = nil
+    self.healthUnreadable = nil
     self.lastActivity  = self.pullTime
     self.instanceId    = instanceId
     self.difficultyId  = difficultyId
@@ -758,7 +766,7 @@ function M:Engage(npcId, guid, sync)
     end
 
     self:BuildLookups(def, difficultyId)
-    self:SetPhase(1, "engage")
+    self:SetPhase(1, "engage", elapsed)
     self:StartPullTimers(def, elapsed)
     if sync and tonumber(sync.phase) and tonumber(sync.phase) > 1 then
         self:SetPhase(tonumber(sync.phase), "sync", tonumber(sync.phaseElapsed) or 0)
@@ -767,8 +775,10 @@ function M:Engage(npcId, guid, sync)
     self:Repeat("healthPoll", HEALTH_POLL_INTERVAL, function() self:PollHealth() end)
     if #self.emoteTriggers > 0 then self:RegisterEmoteEvents() end
 
+    -- Sans combat log (retail 12.x), lastActivity n'avance que par la vie du
+    -- boss : le chien de garde couperait un combat reel. Fin par le groupe.
     local inactivity = def.inactivity or INACTIVITY[self.kind]
-    if inactivity then
+    if inactivity and ns.has.combatLog then
         self.inactivity = inactivity
         self:Repeat("watchdog", WATCHDOG_INTERVAL, function() self:CheckInactivity() end)
     end
@@ -782,6 +792,13 @@ function M:Engage(npcId, guid, sync)
         ns.Debug("engage", primary, def.name, guid, self.kind)
     end
     EventBus:Fire("BOSS_ENGAGED", primary, guid, self.kind)
+
+    -- Engage par sync hors combat, ou montee en gamme pendant la detection de
+    -- wipe (Disengage("upgrade") a coupe son ticker) : aucun
+    -- PLAYER_REGEN_ENABLED ne viendra la rearmer.
+    if (sync or wasCheckingWipe) and self.engaged == primary and not ns.UnitAffectingCombat("player") then
+        self:StartWipeCheck()
+    end
 end
 
 --- Rencontre signalee par le client mais sans data : on affiche au moins le
@@ -801,6 +818,7 @@ function M:EngageGeneric(encounterId, name)
     self.phase         = 1
     self.phaseTime     = self.pullTime
     self.lastHealthPct = nil
+    self.healthUnreadable = nil
     self.lastActivity  = self.pullTime
     self.instanceId    = instanceId
     self.difficultyId  = difficultyId
@@ -818,7 +836,8 @@ function M:StartPullTimers(def, elapsed)
         if timer.trigger == "PULL" and timer.time and not timer.skipped and TimerInPhase(timer, 1) then
             local delay = NextDelay(timer, elapsed)
             if delay then
-                if delay < timer.time then timer.fired = true end
+                -- Cycle reellement rattrape seulement : un `once` a venir reste annoncable.
+                if elapsed >= timer.time then timer.fired = true end
                 self:ScheduleNext(timer, delay)
             end
         end
@@ -828,8 +847,9 @@ end
 --- Un autre joueur a vu le pull `delta` secondes avant nous : on recule
 -- l'heure du pull et on rapproche d'autant tout ce qui en depend.
 function M:ShiftPull(delta)
-    if not self.def or delta <= 0 then return end
+    if not self.def or not (delta > 0) then return end
     self.pullTime = self.pullTime - delta
+    if self.phase == 1 then self.phaseTime = self.phaseTime - delta end
     local now = GetTime()
     local timers = self.def.timers or EMPTY
     for i = 1, #timers do
@@ -837,8 +857,9 @@ function M:ShiftPull(delta)
         if timer.trigger == "PULL" and not timer.skipped and timer.dueAt
             and Scheduler:IsScheduled(TimerPrefix(timer) .. "fire") then
             local remaining = timer.dueAt - now - delta
-            while remaining <= 0 and timer.repeatInterval and not timer.once do
-                remaining = remaining + timer.repeatInterval
+            local interval = timer.repeatInterval
+            if remaining <= 0 and interval and interval > 0 and not timer.once then
+                remaining = remaining + (math.floor(-remaining / interval) + 1) * interval
             end
             self:ScheduleNext(timer, math.max(remaining, 0.1))
         end
@@ -922,6 +943,34 @@ function M:SyncEnabled()
     return not config or config.sync ~= false
 end
 
+local function EndQuietly(self, was, ok, ...)
+    self.syncing = was
+    if not ok then error((...), 0) end
+    return ...
+end
+
+--- Appelle `fn(self, ...)` sans rien rediffuser (anti-echo). Le drapeau est
+-- rendu meme si `fn` leve : bloque a true, la sync deviendrait muette.
+function M:Quietly(fn, ...)
+    local was = self.syncing
+    self.syncing = true
+    return EndQuietly(self, was, pcall(fn, self, ...))
+end
+
+--- Carte d'un membre du groupe, par son nom d'expediteur. nil si inconnue.
+local function GroupMemberMap(sender)
+    local GetMap = _G.C_Map and C_Map.GetBestMapForUnit
+    if not GetMap or not sender then return nil end
+    local short = ns.ShortName(sender)
+    local prefix, count = ns.GroupUnitPrefix()
+    for i = 1, count do
+        local unit = prefix .. i
+        local name = ns.UnitFullName(unit)
+        if name and ns.ShortName(name) == short then return GetMap(unit) end
+    end
+    return nil
+end
+
 function M:Broadcast(msgType, ...)
     if self.syncing or self.testing or not self:SyncEnabled() then return false end
     return Comm:Send(msgType, ...)
@@ -935,33 +984,84 @@ function M:SendState()
         self.phase or 1, math.floor(now - self.phaseTime))
 end
 
+-- Un message de groupe n'est pas fiable : tout nombre recu est borne avant de
+-- servir d'operande (nan, inf, 1e308 ne doivent rien pouvoir figer).
+local SYNC_MAX_SECONDS = 3600
+local SYNC_MAX_PHASE   = 99
+
+--- Nombre fini dans [0, max], ou nil.
+local function SyncSeconds(value)
+    value = tonumber(value)
+    if not value or value ~= value or value < 0 or value > SYNC_MAX_SECONDS then return nil end
+    return value
+end
+
+--- Index de phase entier dans [1, SYNC_MAX_PHASE], ou nil.
+local function SyncPhaseIndex(value)
+    value = tonumber(value)
+    if not value or value ~= value or value < 1 or value > SYNC_MAX_PHASE
+        or value ~= math.floor(value) then
+        return nil
+    end
+    return value
+end
+
 function M:OnSyncPull(sender, npcId, elapsed, phase, phaseElapsed)
     if not self:SyncEnabled() or self.testing then return end
-    npcId, elapsed = tonumber(npcId), tonumber(elapsed)
-    if not npcId or not elapsed or elapsed < 0 then return end
+    npcId, elapsed = tonumber(npcId), SyncSeconds(elapsed)
+    if not npcId or not elapsed then return end
+    if phase ~= nil and not SyncPhaseIndex(phase) then return end
+    if phaseElapsed ~= nil and not SyncSeconds(phaseElapsed) then return end
     local primary = BossTimerAlias[npcId]
     if not primary then return end
     self.lastPullSeen = GetTime()
 
-    self.syncing = true
+    -- Boss d'instance annonce par un membre alors qu'on n'y est pas (reste
+    -- dehors, ou dans une autre instance) : rien a afficher ici. Le `kind`
+    -- des data extraites n'est pas fiable (LittleWigs sort en "raid") : on
+    -- compare la presence en instance, puis l'instanceId quand la data l'a.
+    local def = BossTimerData[primary]
+    if (not self.engaged or self.generic) and def then
+        local _, instanceType, _, _, instanceId = ns.GetInstanceInfo()
+        if (def.kind == "raid" or def.kind == "dungeon")
+            and instanceType == "none" then
+            return
+        end
+        if def.instanceId and instanceId ~= 0 and def.instanceId ~= instanceId then return end
+        -- World boss engage par un membre sur une autre carte : rien ici. Une
+        -- carte inconnue (API absente, membre introuvable) ne bloque pas.
+        if def.kind == "world" then
+            local theirs = GroupMemberMap(sender)
+            local ours = theirs and C_Map.GetBestMapForUnit("player")
+            if theirs and ours and theirs ~= ours then return end
+        end
+    end
+
     if not self.engaged or self.generic then
-        self:Engage(primary, nil, {
+        self:Quietly(self.Engage, primary, nil, {
             elapsed = elapsed, phase = phase, phaseElapsed = phaseElapsed, sender = sender,
         })
     elseif self.engaged == primary then
-        local delta = elapsed - (GetTime() - self.pullTime)
-        if delta > SYNC_PULL_TOLERANCE then self:ShiftPull(delta) end
-        self:OnSyncPhase(sender, npcId, phase, phaseElapsed, true)
+        -- Grand ecart sur un combat deja installe chez nous : autre pull ou
+        -- message faux, on garde notre horloge et notre phase. Sur un combat
+        -- tout jeune (arrivee en retard sur un boss deja tape), on se recale.
+        local localElapsed = GetTime() - self.pullTime
+        local delta = elapsed - localElapsed
+        if delta > SYNC_MAX_SHIFT and localElapsed > SYNC_MAX_SHIFT then return end
+        self:Quietly(function()
+            if delta > SYNC_PULL_TOLERANCE then self:ShiftPull(delta) end
+            self:OnSyncPhase(sender, npcId, phase, phaseElapsed)
+        end)
     end
-    self.syncing = false
 end
 
 --- Une phase recue : on la prend si elle differe de la notre, sauf pour
 -- revenir en arriere sur un seuil de vie, qui ne remonte jamais.
-function M:OnSyncPhase(sender, npcId, index, elapsed, nested)
+function M:OnSyncPhase(sender, npcId, index, elapsed)
     if not self:SyncEnabled() or self.testing then return end
-    npcId, index = tonumber(npcId), tonumber(index)
+    npcId, index = tonumber(npcId), SyncPhaseIndex(index)
     if not npcId or not index or not self.engaged then return end
+    if elapsed ~= nil and not SyncSeconds(elapsed) then return end
     if BossTimerAlias[npcId] ~= self.engaged then return end
     if index == self.phase then return end
     local phases = self.def.phases or EMPTY
@@ -972,10 +1072,8 @@ function M:OnSyncPhase(sender, npcId, index, elapsed, nested)
         if phaseDef.trigger == "HEALTH" or (current and current.trigger == "HEALTH") then return end
     end
 
-    if not nested then self.syncing = true end
     if phaseDef.trigger == "HEALTH" then phaseDef.fired = true end
-    self:SetPhase(index, "sync", tonumber(elapsed) or 0)
-    if not nested then self.syncing = false end
+    self:Quietly(self.SetPhase, index, "sync", tonumber(elapsed) or 0)
 end
 
 function M:OnSyncEnd(sender, npcId, reason)
@@ -983,9 +1081,7 @@ function M:OnSyncEnd(sender, npcId, reason)
     npcId = tonumber(npcId)
     if not npcId or BossTimerAlias[npcId] ~= self.engaged then return end
     if reason ~= "kill" then return end
-    self.syncing = true
-    self:Disengage("kill")
-    self.syncing = false
+    self:Quietly(self.Disengage, "kill")
 end
 
 --- Quelqu'un demande l'etat : on repond avec un leger decalage aleatoire, et
@@ -1113,7 +1209,7 @@ function M:FindBossGUID(npcId)
     local primary = BossTimerAlias[npcId] or npcId
     local function Matches(unit)
         if not UnitExists(unit) then return nil end
-        local guid = UnitGUID(unit)
+        local guid = ns.UnitGUID(unit)
         local id = ns.NpcIdFromGUID(guid)
         if id and BossTimerAlias[id] == primary then return guid end
         return nil
@@ -1161,7 +1257,7 @@ function M:INSTANCE_ENCOUNTER_ENGAGE_UNIT()
     for i = 1, 5 do
         local unit = "boss" .. i
         if UnitExists(unit) then
-            local guid = UnitGUID(unit)
+            local guid = ns.UnitGUID(unit)
             local npcId = ns.NpcIdFromGUID(guid)
             if npcId and BossTimerAlias[npcId] then
                 self:Engage(npcId, guid)
@@ -1196,7 +1292,8 @@ end
 -- fragment a chercher tel quel (`pattern`), jamais une phrase complete.
 function M:OnEmote(_, text)
     local list = self.emoteTriggers
-    if not list or not text or #list == 0 then return end
+    -- Texte secret en rencontre (retail 12.x) : illisible, donc inutilisable.
+    if not list or not text or ns.IsSecret(text) or #list == 0 then return end
     for i = 1, #list do
         local entry = list[i]
         local pattern = entry.pattern or entry.emote
@@ -1219,7 +1316,8 @@ local npcIdCache = {}
 local npcIdCacheCount = 0
 
 local function CachedNpcId(guid)
-    if not guid then return nil end
+    -- Un GUID secret ne sert pas de cle de table.
+    if not guid or ns.IsSecret(guid) then return nil end
     local cached = npcIdCache[guid]
     if cached ~= nil then return cached or nil end
     if npcIdCacheCount > 800 then
@@ -1234,7 +1332,7 @@ end
 
 --- Cette unite fait-elle partie de la rencontre engagee ?
 local function IsBossGUID(guid)
-    if not guid then return false end
+    if not guid or ns.IsSecret(guid) then return false end
     if guid == M.bossGUID then return true end
     local npcId = CachedNpcId(guid)
     return npcId ~= nil and M.npcSet[npcId] == true
@@ -1357,11 +1455,36 @@ local BOSS_UNITS     = { "boss1", "boss2", "boss3", "boss4", "boss5" }
 local FALLBACK_UNITS = { "target", "focus", "mouseover", "targettarget" }
 
 function M:UnitIsBoss(unit)
-    local guid = UnitGUID(unit)
+    local guid = ns.UnitGUID(unit)
     if not guid then return false end
-    if guid == self.bossGUID then return true end
     local npcId = CachedNpcId(guid)
+    -- Deja compte mort : on passe au suivant d'une rencontre a plusieurs boss.
+    if npcId and self.alive and self.npcSet[npcId] and not self.alive[npcId] then return false end
+    if guid == self.bossGUID then return true end
     return npcId ~= nil and self.npcSet[npcId] == true
+end
+
+--- Sans combat log, la mort d'un boss ne se voit que sur une unite : les
+-- frames boss et la cible sont relues a chaque tour, meme quand l'unite suivie
+-- est un autre boss de la rencontre (conseil, adds a tuer).
+local DEATH_WATCH_UNITS = { "boss1", "boss2", "boss3", "boss4", "boss5",
+                            "target", "focus", "mouseover", "targettarget" }
+
+function M:NoteDeadBosses()
+    for i = 1, #DEATH_WATCH_UNITS do
+        local unit = DEATH_WATCH_UNITS[i]
+        if UnitExists(unit) then
+            local dead = UnitIsDead and UnitIsDead(unit)
+            if not ns.IsSecret(dead) and dead then
+                local npcId = CachedNpcId(ns.UnitGUID(unit))
+                if npcId and self.npcSet[npcId] and self.alive[npcId] then
+                    if self.bossUnit == unit then self.bossUnit = nil end
+                    self:OnBossUnitDied(npcId)
+                    if not self.engaged then return end
+                end
+            end
+        end
+    end
 end
 
 function M:ResolveBossUnit()
@@ -1389,8 +1512,8 @@ function M:ResolveBossUnit()
     if ns.has.namePlateUnits then
         for i = 1, 40 do
             local unit = "nameplate" .. i
-            if not UnitExists(unit) then break end
-            if self:UnitIsBoss(unit) then
+            -- Pas de `break` au premier trou : les nameplates ne sont pas contigus.
+            if UnitExists(unit) and self:UnitIsBoss(unit) then
                 self.bossUnit = unit
                 return unit
             end
@@ -1407,30 +1530,66 @@ function M:ResolveBossUnit()
     return nil
 end
 
+--- Fraction de vie, ou nil si illisible. Retail 12.x : la vie d'un boss est
+-- secrete, aucun seuil n'est alors evaluable ; on n'affiche rien.
+local function ReadHealthPct(unit)
+    local max = UnitHealthMax(unit)
+    if not max or ns.IsSecret(max) or max <= 0 then return nil end
+    local health = UnitHealth(unit)
+    if not health or ns.IsSecret(health) then return nil end
+    return health / max
+end
+
 function M:PollHealth()
     if not self.def or self.def.generic then
         -- Sans data, on ne sait pas quelle unite est le boss : boss1 fait foi.
         if ns.has.bossUnitFrames and UnitExists("boss1") then
-            local max = UnitHealthMax("boss1")
-            if max and max > 0 then self.lastHealthPct = UnitHealth("boss1") / max end
+            if ns.UnitAffectingCombat("boss1") then self.lastActivity = GetTime() end
+            self.lastHealthPct = ReadHealthPct("boss1") or self.lastHealthPct
         end
         return
     end
 
+    self:NoteDeadBosses()
+    if not self.engaged then return end
     local unit = self:ResolveBossUnit()
-    if not unit then return end
-    local max = UnitHealthMax(unit)
-    if not max or max <= 0 then return end
-    local pct = UnitHealth(unit) / max
+    if not unit then
+        -- GUID de boss1 secret (retail 12.x) : boss introuvable, mais sa vie
+        -- l'est aussi ; le statut doit quand meme le dire.
+        local triggers = self.healthTriggers
+        if triggers and #triggers > 0 and ns.has.bossUnitFrames and UnitExists("boss1")
+            and ns.IsSecret(UnitHealthMax("boss1")) then
+            self.healthUnreadable = true
+        end
+        return
+    end
+    -- Boss mort : sans combat log (Forever), seul ce test voit le kill quand
+    -- le client n'envoie pas ENCOUNTER_END (world boss).
+    local dead = UnitIsDead and UnitIsDead(unit)
+    if not ns.IsSecret(dead) and dead then
+        local npcId = CachedNpcId(ns.UnitGUID(unit))
+        self.bossUnit = nil
+        if npcId and self.npcSet[npcId] then self:OnBossUnitDied(npcId) end
+        return
+    end
+    -- Boss visible et en combat : activite, meme sans combat log.
+    if ns.UnitAffectingCombat(unit) then self.lastActivity = GetTime() end
+    local pct = ReadHealthPct(unit)
+    -- Vie secrete (retail 12.x) : les seuils de vie ne peuvent pas partir.
+    local triggers = self.healthTriggers
+    self.healthUnreadable = (not pct and triggers and #triggers > 0) or nil
+    if not pct then return end
     self.lastHealthPct = pct
 
-    local triggers = self.healthTriggers
     for i = 1, #triggers do
         local entry = triggers[i]
         if not entry.fired and entry.threshold and pct <= entry.threshold then
             if entry.isPhase then
+                -- Jamais de retour a une phase deja passee (engage synchronise en P3).
                 entry.fired = true
-                self:SetPhase(entry.index, "health")
+                if entry.index > (self.phase or 1) then
+                    self:SetPhase(entry.index, "health")
+                end
             else
                 self:Trigger(entry, "health")
             end
@@ -1674,6 +1833,9 @@ function M:StatusLines()
         if self.lastHealthPct then
             lines[#lines + 1] = ("vie du boss : %d%%"):format(self.lastHealthPct * 100 + 0.5)
         end
+        if self.healthUnreadable then
+            lines[#lines + 1] = "vie du boss illisible sur ce client : phases et timers sur seuil de vie inactifs"
+        end
         if self.wipeSince then
             lines[#lines + 1] = "hors combat : verification de wipe en cours"
         end
@@ -1688,13 +1850,16 @@ function M:StatusLines()
         config.phaseAlert ~= false and "on" or "off",
         config.phaseFrame ~= false and "on" or "off",
         config.summary ~= false and "on" or "off")
-    lines[#lines + 1] = ("synchronisation : %s   canal : %s   envoyes %d / recus %d"):format(
+    -- Un envoi refuse (throttle, verrouillage en rencontre) se lit ici : sans
+    -- ca, une sync muette ressemble a une sync qui marche.
+    lines[#lines + 1] = ("synchronisation : %s   canal : %s   %s"):format(
         config.sync ~= false and "on" or "off", ns.GetGroupChannel() or "aucun (solo)",
-        Comm.sent, Comm.received)
+        Comm:StatusText())
     lines[#lines + 1] = ("detection : %s%s%s"):format(
         ns.has.encounterEvents and "ENCOUNTER_START + " or "",
         ns.has.bossUnitFrames and "unites boss + " or "",
-        "combat log")
+        ns.has.combatLog and "combat log"
+            or "combat log indisponible (triggers CAST, AURA et DEATH inactifs)")
     lines[#lines + 1] = ("fin de combat : %s"):format(
         ns.has.encounterProgress and "IsEncounterInProgress + combat du groupe"
             or "combat du groupe (delai de grace)")
@@ -1778,6 +1943,8 @@ function M:OnDisable()
     if ns.BossTimerBridge then ns.BossTimerBridge:Disable() end
     if ns.BossTimerExtracted then ns.BossTimerExtracted:Unload() end
     self:Disengage("disable")
+    -- ns.testMode a ete pose par /mbs test boss : sans ce module, rien ne le coupe.
+    if self.testing then ns.testMode = false end
     self:StopTestBoss()
     Comm:Off("PULL")
     Comm:Off("PHASE")

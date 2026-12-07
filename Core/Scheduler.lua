@@ -36,9 +36,20 @@ function Scheduler:Schedule(key, delay, fn, ...)
 end
 
 --- Repete `fn` toutes les `interval` secondes sous la cle `key`.
+-- Une erreur arrete le ticker puis remonte une seule fois : sinon elle se
+-- repeterait a chaque tick (0,5 s pour le suivi de vie d'un boss).
 function Scheduler:Repeat(key, interval, fn)
     self:Cancel(key)
-    active[key] = Timer.NewTicker(interval, fn)
+    local ticker
+    ticker = Timer.NewTicker(interval, function(...)
+        local ok, err = pcall(fn, ...)
+        if ok then return end
+        ticker:Cancel()
+        -- `fn` a pu reprogrammer la meme cle : ne retirer que ce ticker-ci.
+        if active[key] == ticker then active[key] = nil end
+        error(err, 0)
+    end)
+    active[key] = ticker
     return key
 end
 
