@@ -228,6 +228,9 @@ def spell_placement(events, npc_id=None) -> dict:
 MELEE_SPELL = 1          # abilityGameID de la melee chez WCL
 TANK_SHARE = 0.15        # part des coups de melee ennemis recus
 TANK_MIN_HITS = 5
+# Cible principale de la melee d'un meme ennemi : tank, meme quand les adds
+# (dragonnets d'Onyxia) diluent sa part du total sous TANK_SHARE.
+TANK_SOURCE_SHARE = 0.5
 HEALER_SHARE = 0.5       # part des casts sur un autre joueur
 HEALER_MIN_CASTS = 10
 SAMPLE_STEP = 1.0        # une mesure de placement par seconde
@@ -240,6 +243,7 @@ ROLE_LETTERS = {"tank": "T", "healer": "H", "melee": "M", "ranged": "D"}
 def player_roles(events) -> dict:
     """{log: {joueur: "tank" | "healer" | "dps" | "unknown"}} pour chaque log."""
     melee = defaultdict(lambda: defaultdict(int))
+    melee_by_enemy = defaultdict(lambda: defaultdict(lambda: defaultdict(int)))
     casts = defaultdict(lambda: defaultdict(lambda: [0, 0]))   # [sur un joueur, total]
     players = defaultdict(set)
     for event in events:
@@ -249,6 +253,7 @@ def player_roles(events) -> dict:
                 players[log].add(event[side])
         if player_hit(event) and from_enemy(event) and event["spellId"] == MELEE_SPELL:
             melee[log][event["target"]] += 1
+            melee_by_enemy[log][event["source"]][event["target"]] += 1
         elif event["type"] == "cast" and event["sourceIsPlayer"] and event["source"]:
             row = casts[log][event["source"]]
             row[1] += 1
@@ -260,11 +265,14 @@ def player_roles(events) -> dict:
         # Sans les casts des joueurs (rapport sans --positions), un soigneur ne
         # se distingue pas d'un DPS : role inconnu plutot que faux.
         other = "dps" if casts[log] else "unknown"
+        enemy_tanks = {target for targets in melee_by_enemy[log].values()
+                       for target, hits in targets.items()
+                       if hits >= TANK_MIN_HITS and hits / sum(targets.values()) >= TANK_SOURCE_SHARE}
         roles = {}
         for name in names:
             hits = melee[log].get(name, 0)
             on_player, count = casts[log].get(name, (0, 0))
-            if total and hits >= TANK_MIN_HITS and hits / total >= TANK_SHARE:
+            if name in enemy_tanks or total and hits >= TANK_MIN_HITS and hits / total >= TANK_SHARE:
                 roles[name] = "tank"
             elif count >= HEALER_MIN_CASTS and on_player / count >= HEALER_SHARE:
                 roles[name] = "healer"
