@@ -50,7 +50,8 @@ def suite(name):
     print(f"\n== {name}")
 
 
-ONYXIA = ROOT / "Modules" / "BossTimer" / "Data" / "vanilla" / "Onyxias_Lair" / "Onyxia.lua"
+# Onyxia Classic (phases manuelles) : la data du depot porte les mesures Forever.
+ONYXIA = ROOT / "tests" / "fixtures" / "Onyxia_classic.lua"
 NPC_ID = 10184
 
 
@@ -284,6 +285,38 @@ equal(stats[7]["intervals"], [30.0, 30.0], "intervalles = cadence des casts, pas
 equal(stats[7]["firsts"], [12.5], "premier temps = premier cast")
 only_begin = fake_collect([{"type": "begincast", "sourceID": 1, "abilityGameID": 8, "timestamp": 5000}])
 equal(only_begin[8]["firsts"], [5.0], "incantation jamais finie : begincast sert de repli")
+# Sort souvent interrompu : la 1re incantation coupee (10 s) est la vraie
+# echeance ; le cast qui aboutit a 42,5 s ne doit pas la remplacer d'un log a
+# l'autre (mesure Kathris/Council : sigma 67-107 s au lieu de 0,4-0,6 s). Elle
+# est recalee de la duree d'incantation mediane (2,5 s) : toutes les heures
+# retenues sont des FINS d'incantation, comme les casts aboutis.
+interrupted_first = fake_collect([
+    {"type": "begincast", "sourceID": 1, "abilityGameID": 9, "timestamp": 10000},
+    {"type": "begincast", "sourceID": 1, "abilityGameID": 9, "timestamp": 40000},
+    {"type": "cast", "sourceID": 1, "abilityGameID": 9, "timestamp": 42500},
+    {"type": "begincast", "sourceID": 1, "abilityGameID": 9, "timestamp": 70000}])  # combat fini
+equal(interrupted_first[9]["firsts"], [12.5], "1re incantation coupee : begincast + duree = 1re occurrence")
+equal(interrupted_first[9]["intervals"], [30.0], "cadence de fins d'incantation ; begincast final (fin de combat) ignore")
+equal(interrupted_first[9]["castTimes"], [2.5], "duree d'incantation : seule la paire begincast/cast")
+# Relances apres kick avant le 1er succes : une seule occurrence coupee.
+retries = fake_collect([
+    {"type": "begincast", "sourceID": 1, "abilityGameID": 9, "timestamp": 10000},
+    {"type": "begincast", "sourceID": 1, "abilityGameID": 9, "timestamp": 14000},
+    {"type": "begincast", "sourceID": 1, "abilityGameID": 9, "timestamp": 18000},
+    {"type": "cast", "sourceID": 1, "abilityGameID": 9, "timestamp": 20500}])
+equal(retries[9]["firsts"], [12.5], "relances apres kick : seule la 1re incantation coupee compte")
+equal(retries[9]["intervals"], [8.0], "intervalle 12,5 -> 20,5, sans les relances")
+# Incantation de 15 s (Wild Form) : begincast + cast du meme lanceur = une seule
+# incantation, pas une interrompue suivie d'un cast instantane.
+long_cast = fake_collect([
+    {"type": "begincast", "sourceID": 1, "abilityGameID": 10, "timestamp": 20000},
+    {"type": "cast", "sourceID": 1, "abilityGameID": 10, "timestamp": 35000},
+    {"type": "begincast", "sourceID": 1, "abilityGameID": 10, "timestamp": 60000},
+    {"type": "cast", "sourceID": 1, "abilityGameID": 10, "timestamp": 75000}])
+equal(long_cast[10]["castTimes"], [15.0, 15.0], "incantation de 15 s appariee")
+equal(long_cast[10]["firsts"], [35.0], "pas d'occurrence fantome sur le begincast")
+equal(long_cast[10]["intervals"], [40.0], "cadence = 40 s, pas 15 s")
+equal(wi.cast_durations([10.0], [40.0]), [], "begincast et cast a plus de MAX_CAST_TIME : pas la meme incantation")
 
 # ----------------------------------------------------------------------------
 suite("castStart : le timer vise le debut de l'incantation")
@@ -351,6 +384,49 @@ hostile = wi.render_lua(args, header, merged, "Boss\nos.execute('x')\x1b[2J", 7)
 ok(not any(line.startswith("os.execute") for line in hostile.splitlines()),
    "encounter_name : un saut de ligne n'ouvre pas de code Lua")
 equal(wcl_api.clean_text("a\x1b[31m\nb\x9bc\x7f"), "a[31mbc", "clean_text retire les caracteres de controle")
+
+# ----------------------------------------------------------------------------
+suite("Cadences non publiables : rafale, trou de phase, sort des le pull")
+
+def cadence_row(spell_id, time, interval):
+    # `row` est reutilise plus haut comme variable : helper local.
+    return {"spellId": spell_id, "time": time, "timeStdev": 0.5, "repeatInterval": interval,
+            "intervalStdev": 0.5, "samples": 6, "variable": False}
+
+
+burst = cadence_row(1, 55.0, 1.5)                  # rafale : 1re occurrence seule
+gap = dict(cadence_row(2, 20.0, 10.0), intervalStdev=40.0)   # trou entre phases
+pulse = cadence_row(3, 0.0, 2.0)                   # continu des le pull : ecarte
+clock = cadence_row(4, 12.0, 20.0)                 # vraie horloge : intacte
+kept, dropped, cut = wi.apply_cadence_rules([burst, gap, pulse, clock])
+equal([r["spellId"] for r in kept], [1, 2, 4], "le sort continu des le pull est ecarte")
+equal([r["spellId"] for r in dropped], [3], "... et rendu comme ecarte")
+equal((burst["repeatInterval"], gap["repeatInterval"], clock["repeatInterval"]),
+      (None, None, 20.0), "rafale et trou de phase perdent leur cadence, l'horloge la garde")
+written = {"trigger": "PULL", "time": 50.0, "spellId": 1, "repeatInterval": 2.0}
+equal(wi.merge_timer(written, burst).get("repeatInterval"), None,
+      "une cadence deja ecrite est retiree a la regeneration")
+
+# ----------------------------------------------------------------------------
+suite("castTime : ecrit seulement si la mesure identifie le sort")
+
+def cast_row(pairs, median, stdev):
+    return dict(cadence_row(9, 30.0, 40.0), castTime=median, castPairs=pairs, castStdev=stdev)
+
+base = {"trigger": "PULL", "time": 30.0, "spellId": 9, "announce": True}
+good = wi.merge_timer(base, cast_row(6, 1.46, 0.1))
+equal(good.get("castTime"), 1.5, "mesure sure : castTime a 1 decimale")
+equal(good.get("announce"), True, "... et le champ manuel survit")
+for label, bad in (("moins de 5 paires", cast_row(4, 1.5, 0.1)),
+                   ("dispersion trop large", cast_row(8, 1.5, 0.4)),
+                   ("sort quasi instantane", cast_row(8, 0.5, 0.05)),
+                   ("aucune mesure", cast_row(0, None, 0.0))):
+    ok("castTime" not in wi.merge_timer(base, bad), "pas de castTime : " + label)
+equal(wi.merge_timer(dict(base, castTime=2.0), cast_row(4, 1.5, 0.1)).get("castTime"), None,
+      "un castTime devenu douteux est retire")
+ok(wi.render_lua.__name__ and wi.FIELD_ORDER.index("castTime") == wi.FIELD_ORDER.index("castStart") + 1,
+   "castTime est emis juste apres castStart")
+equal(wi.new_timer(cast_row(6, 2.0, 0.1)).get("castTime"), 2.0, "timer neuf : castTime inclus")
 
 print(f"\n{passed} ok, {failed} echec(s)")
 sys.exit(0 if failed == 0 else 1)

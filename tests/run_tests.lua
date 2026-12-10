@@ -68,7 +68,9 @@ local FILES = {
     "Modules/CDTracker/CDTracker.lua",
     "Modules/InterruptRotation/InterruptRotation.lua",
     -- Les fichiers de data se chargent en dernier, comme dans un .toc.
-    "Modules/BossTimer/Data/vanilla/Onyxias_Lair/Onyxia.lua",
+    -- Onyxia Classic (phases HEALTH, CAST) : fixture du moteur. La data du
+    -- depot porte desormais les timers mesures sur Forever.
+    "tests/fixtures/Onyxia_classic.lua",
     "Modules/BossTimer/Data/vanilla/Blasted_Lands/Lord_Kazzak.lua",
     "Modules/BossTimer/Data/vanilla/Scarlet_Monastery/Herod.lua",
     "tests/fixtures/BossData.lua",

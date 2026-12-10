@@ -97,7 +97,8 @@ try:
     ok(queries and "includeResources: true" in queries[0], "degats du boss : ressources demandees")
     queries.clear()
     wcl_ingest.fetch_casts("tok", "CODE", 1, 10.0, 20.0)
-    ok(queries and "includeResources: false" in queries[0], "casts : pas de ressources inutiles")
+    # Meme requete que wcl_report : l'ingestion relit son cache sans payer.
+    ok(queries and "includeResources: true" in queries[0], "casts : requete partagee avec wcl_report")
 finally:
     wcl_api.graphql = saved
 

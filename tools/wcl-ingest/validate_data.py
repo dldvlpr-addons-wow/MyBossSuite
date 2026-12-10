@@ -108,6 +108,9 @@ def check_boss(label: str, boss, errors: list, warnings: list) -> None:
         interval = timer.get("repeatInterval")
         if interval is not None and (not number(interval) or interval <= 0):
             errors.append("%s : `repeatInterval` doit etre > 0" % where)
+        cast_time = timer.get("castTime")
+        if cast_time is not None and (not number(cast_time) or cast_time <= 0):
+            errors.append("%s : `castTime` doit etre > 0" % where)
         restricted = [timer["phase"]] if number(timer.get("phase")) else []
         restricted += [p for p in lua_array(timer.get("phases") or {}) if number(p)]
         for phase in restricted:

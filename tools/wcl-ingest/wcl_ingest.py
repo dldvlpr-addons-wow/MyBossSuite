@@ -96,6 +96,9 @@ VARIABLE_STDEV = 2.5
 # En dessous de ce nombre d'observations, on ne publie pas de repeatInterval.
 MIN_SAMPLES = 3
 
+# En dessous de cette cadence (s), un sort n'est pas un timer a afficher.
+MIN_TIMER_INTERVAL = 5.0
+
 # Signature d'une capacite gatee par une phase : le premier cast se disperse
 # d'un log a l'autre (la phase n'arrive pas a heure fixe) alors que la cadence,
 # elle, reste serree une fois la phase entamee. Une mecanique reellement
@@ -107,12 +110,25 @@ PHASE_INTERVAL_STDEV = 1.5
 # suspectee dans le commentaire. En dessous, on dit juste qu'il y a un doute.
 PHASE_HINT_SHARE = 0.6
 
-# Au-dela, un begincast et le cast qui suit ne sont pas la meme incantation.
-MAX_CAST_TIME = 10.0
+# Au-dela, un begincast et le cast qui suit ne sont pas la meme incantation : le
+# begincast est une incantation coupee, le cast un sort instantane sans rapport.
+# Large (une incantation de 15 s existe : Wild Form), c'est un garde-fou.
+MAX_CAST_TIME = 20.0
+
+# `castTime` n'est ecrit que s'il identifie le sort en jeu : le moteur reconnait
+# une incantation a sa duree (le spellID est secret sur Forever), donc une duree
+# peu mesuree, dispersee ou quasi instantanee ne distingue rien.
+CAST_TIME_MIN_PAIRS = 5
+CAST_TIME_MAX_STDEV = 0.3
+CAST_TIME_MIN = 0.8
 
 
 def fetch_casts(token: str, code: str, fight_id: int, start: float, end: float):
-    return fetch_events(token, code, fight_id, start, end, "Casts", "Enemies")
+    # Avec les ressources : meme requete que wcl_report (--positions et
+    # --positions-lite), donc meme entree de cache. Meme nombre d'evenements,
+    # donc meme cout ; les champs de position sont ignores ici.
+    return fetch_events(token, code, fight_id, start, end, "Casts", "Enemies",
+                        include_resources=True)
 
 
 def fetch_boss_damage(token: str, code: str, fight_id: int, start: float, end: float,
@@ -155,17 +171,50 @@ def deltas(times):
     return [round(b - a, 2) for a, b in zip(times, times[1:]) if 1.0 < (b - a) < 600.0]
 
 
+def pair_casts(events):
+    """(durees d'incantation, casts, begincasts interrompus) d'un sort.
+
+    `events` : [(t, "begincast" | "cast", lanceur)]. Un begincast suivi d'un cast
+    du meme lanceur est la meme incantation, quelle que soit sa duree. Est
+    interrompu un begincast suivi d'un autre begincast du meme lanceur, ou de
+    rien. Un cast sans begincast est instantane. Au-dela de MAX_CAST_TIME le
+    begincast n'est pas apparie."""
+    durations, casts, orphans, pending = [], [], [], {}
+    for t, kind, source in sorted(events, key=lambda e: (e[0], e[1] != "begincast")):
+        if kind == "begincast":
+            if source in pending:
+                orphans.append(pending[source])
+            pending[source] = t
+        else:
+            casts.append(t)
+            start = pending.pop(source, None)
+            if start is not None and t - start > MAX_CAST_TIME:
+                orphans.append(start)
+            elif start is not None:
+                durations.append(round(t - start, 2))
+    orphans.extend(pending.values())
+    return durations, casts, sorted(orphans)
+
+
 def cast_durations(begun, casts):
-    """Durees d'incantation : chaque cast apparie au dernier begincast qui le
-    precede de moins de MAX_CAST_TIME secondes, chacun servant une fois."""
-    out, pending = [], sorted(begun)
-    for cast in sorted(casts):
-        candidates = [t for t in pending if 0 <= cast - t <= MAX_CAST_TIME]
-        if candidates:
-            start = candidates[-1]
-            pending.remove(start)
-            out.append(round(cast - start, 2))
-    return out
+    """Durees d'incantation seules, lanceur ignore (voir pair_casts)."""
+    events = [(t, "begincast", None) for t in begun] + [(t, "cast", None) for t in casts]
+    return pair_casts(events)[0]
+
+
+def occurrences(casts, orphans, cast_time):
+    """Heures de FIN d'incantation d'un sort dans un log.
+
+    Les casts aboutis, plus les begincasts interrompus recales de la duree
+    d'incantation mediane (`cast_time`, 0 si jamais mesuree : le begincast reste
+    alors brut). Si des casts ont abouti, seule la 1re incantation coupee,
+    avant le 1er succes, compte : les relances apres un kick et le begincast
+    laisse par la fin du combat ne sont pas des cadences. Sans aucun cast, tous
+    les begincasts comptent (sort canalise, ou toujours interrompu)."""
+    if casts:
+        first = min(casts)
+        return casts + [t + cast_time for t in orphans[:1] if t < first]
+    return [t + cast_time for t in orphans]
 
 
 def new_stat():
@@ -174,7 +223,7 @@ def new_stat():
 
 
 def collect(token: str, reports, npc_id: int | None, verbose: bool,
-            phases=None, want_phases: bool = True):
+            phases=None, want_phases: bool = True, extra_npc_ids=()):
     """Retourne (stats, nombre de logs exploites, releve des phases).
 
     `stats[abilityGameID]` porte les deltas depuis le pull, et — quand les
@@ -189,18 +238,18 @@ def collect(token: str, reports, npc_id: int | None, verbose: bool,
                     # Evenements ecartes, par raison : la donnee trouee se voit.
                     "dropped": defaultdict(int)}
     used = 0
+    logs = []
+    cast_times = defaultdict(list)
 
     def casts(code, fight_id, start, end):
         return fetch_casts(token, code, fight_id, start, end)
 
     for code, fight_id, fight, actors, abilities, events in iter_fights(token, reports, casts):
         pull = float(fight["startTime"])
-        by_ability = defaultdict(list)
         # begincast et cast d'un meme sort dans une seule liste donnaient des
-        # deltas qui alternent duree d'incantation / cadence. Les cadences se
-        # calculent sur `cast` seul ; `begincast` ne sert qu'aux sorts dont aucun
-        # cast n'est venu (incantation interrompue).
-        begun = defaultdict(list)
+        # deltas qui alternent duree d'incantation / cadence : pair_casts les
+        # apparie par lanceur, les heures retenues sont des fins d'incantation.
+        sequence = defaultdict(list)
 
         for event in events:
             if event.get("type") not in ("cast", "begincast"):
@@ -209,22 +258,22 @@ def collect(token: str, reports, npc_id: int | None, verbose: bool,
             if source is None:
                 phase_report["dropped"]["source absente de masterData"] += 1
                 continue
-            if not matches_npc(source, npc_id):
+            # Conseil : les casts des autres PNJ de la rencontre comptent aussi.
+            if not (matches_npc(source, npc_id) or source.get("gameID") in extra_npc_ids):
                 continue
             ability = event.get("abilityGameID")
             if ability is None:
                 phase_report["dropped"]["sans abilityGameID"] += 1
                 continue
-            target = by_ability if event["type"] == "cast" else begun
-            target[ability].append((float(event["timestamp"]) - pull) / 1000.0)
-        # Duree d'incantation mesuree avant le repli : un timer `castStart`
-        # se declenche au debut de l'incantation, pas a sa fin.
-        durations = {ability: cast_durations(times, by_ability.get(ability, []))
-                     for ability, times in begun.items()}
-        for ability, times in begun.items():
-            by_ability.setdefault(ability, times)
+            sequence[ability].append(((float(event["timestamp"]) - pull) / 1000.0,
+                                      event["type"], event.get("sourceID")))
+        # Duree d'incantation mesuree : un timer `castStart` se declenche au
+        # debut de l'incantation, pas a sa fin.
+        paired = {ability: pair_casts(items) for ability, items in sequence.items()}
+        begin_times = {ability: [t for t, kind, _ in items if kind == "begincast"]
+                       for ability, items in sequence.items()}
 
-        if not by_ability:
+        if not sequence:
             # Sans le detail, ce message est un cul-de-sac : il ne dit pas si le
             # combat est vide, si le npcId est faux, ou si le fightID ne
             # correspond pas au boss vise. Les NPC qui ont REELLEMENT casté sont
@@ -271,22 +320,37 @@ def collect(token: str, reports, npc_id: int | None, verbose: bool,
             continue
 
         used += 1
+        logs.append((code, fight_id, fight, actors, abilities, paired, begin_times))
+        for ability, (found, _, _) in paired.items():
+            cast_times[ability].extend(found)
+
+    # Deuxieme passage : la duree d'incantation mediane vaut pour tous les logs,
+    # un sort tres interrompu n'en a que quelques-unes.
+    for code, fight_id, fight, actors, abilities, paired, begin_times in logs:
+        # `raw` : les casts aboutis seuls, pour situer les phases ; un begincast
+        # interrompu n'ouvre pas une phase.
+        raw = {ability: sorted(casts) for ability, (_, casts, _) in paired.items() if casts}
+        by_ability = {}
+        for ability, (found, casts, orphans) in paired.items():
+            shift = statistics.median(cast_times[ability]) if cast_times[ability] else 0.0
+            by_ability[ability] = sorted(occurrences(casts, orphans, shift))
         for ability, times in by_ability.items():
-            times.sort()
+            if not times:
+                continue
             entry = stats[ability]
             entry["name"] = entry["name"] or abilities.get(ability)
-            entry["castTimes"].extend(durations.get(ability, []))
-            if begun.get(ability):
+            entry["castTimes"].extend(paired[ability][0])
+            if begin_times.get(ability):
                 # Premier DEBUT d'incantation, meme interrompue : la vraie
                 # echeance d'un timer castStart.
-                entry["beginFirsts"].append(min(begun[ability]))
+                entry["beginFirsts"].append(min(begin_times[ability]))
             entry["firsts"].append(times[0])
             entry["intervals"].extend(deltas(times))
 
         bounds = {}
         if want_phases:
             bounds = situate_phases(token, code, fight_id, fight, actors, npc_id,
-                                    phases, by_ability, phase_report)
+                                    phases, raw, phase_report)
             for index in bounds:
                 phase_report["situated"][index] += 1
 
@@ -392,6 +456,36 @@ def phase_hint(phase_rows):
     return index if row["samples"] / total >= PHASE_HINT_SHARE else None
 
 
+def apply_cadence_rules(rows):
+    """Cadence non publiable : retiree (mesure globale et mesures de phase).
+
+    - sous MIN_TIMER_INTERVAL : rafale d'une meme mecanique ou sort continu ;
+      une barre relancee toutes les 2 s masquerait les vrais timers ;
+    - ecart-type superieur a la cadence : trou entre phases, pas une horloge
+      (le moteur repete sans notion de phase, la barre tournerait pendant la
+      phase ou le sort ne part pas).
+    `noRepeat` dit a merge_timer de retirer aussi une cadence deja ecrite.
+    Une ligne qui part avant MIN_TIMER_INTERVAL sans repetition est ecartee :
+    `time = 0` sans cadence ne programme rien, une barre d'1 s n'aide pas.
+    Retourne (lignes gardees, lignes ecartees, libelles sans repetition)."""
+    kept, dropped, cut = [], [], []
+    for row in rows:
+        label = "%s (%s)" % (row["spellId"], clean_text(row.get("name") or "?"))
+        for measure_row in [row] + list(row.get("phases", {}).values()):
+            interval = measure_row.get("repeatInterval")
+            if interval and (interval < MIN_TIMER_INTERVAL
+                             or measure_row.get("intervalStdev", 0) > interval):
+                measure_row["repeatInterval"] = None
+                measure_row["noRepeat"] = True
+        if row["time"] < MIN_TIMER_INTERVAL and not row["repeatInterval"]:
+            dropped.append(row)
+            continue
+        if row.get("noRepeat"):
+            cut.append(label)
+        kept.append(row)
+    return kept, dropped, cut
+
+
 def summarise(stats, min_reports: int):
     rows = []
     for ability, entry in stats.items():
@@ -403,6 +497,8 @@ def summarise(stats, min_reports: int):
         row["name"] = entry.get("name")
         cast_times = entry.get("castTimes") or []
         row["castTime"] = round(statistics.median(cast_times), 2) if cast_times else None
+        row["castPairs"] = len(cast_times)
+        row["castStdev"] = round(statistics.pstdev(cast_times), 2) if len(cast_times) > 1 else 0.0
         begin_firsts = entry.get("beginFirsts") or []
         row["beginTime"] = (round(statistics.median(begin_firsts), 1)
                             if len(begin_firsts) >= min_reports else None)
@@ -446,7 +542,7 @@ TIME_TRIGGERS = ("PULL", "PHASE")
 # donnent le meme diff. Les champs inconnus suivent, tries : un champ ajoute au
 # format plus tard sort quand meme, il est juste mal place.
 FIELD_ORDER = (
-    "trigger", "time", "phase", "phases", "spellId", "castStart",
+    "trigger", "time", "phase", "phases", "spellId", "castStart", "castTime",
     "threshold", "pattern", "npcId", "on", "event",
     "name", "difficulties", "repeatInterval", "warnBefore", "once",
     "announce", "countdown", "flash", "bar", "variable",
@@ -587,6 +683,17 @@ def applied_measure(timer: dict, row):
     return row, "pull"
 
 
+def publishable_cast_time(row):
+    """Duree d'incantation (1 decimale) si elle est assez sure pour identifier
+    le sort en jeu, sinon None : sort instantane ou mesure insuffisante."""
+    cast = row.get("castTime")
+    if (cast is None or row.get("castPairs", 0) < CAST_TIME_MIN_PAIRS
+            or row.get("castStdev", 0.0) > CAST_TIME_MAX_STDEV):
+        return None
+    cast = round(cast, 1)
+    return cast if cast >= CAST_TIME_MIN else None
+
+
 def merge_timer(existing: dict, row):
     """Reecrit les champs mesures d'un timer, conserve tout le reste."""
     merged = dict(existing)
@@ -604,6 +711,12 @@ def merge_timer(existing: dict, row):
     shift = row.get("castTime") or 0.0 if merged.get("castStart") else 0.0
 
     if trigger == "PULL":
+        # Mesure : une regeneration ne laisse pas survivre une duree devenue douteuse.
+        cast_time = publishable_cast_time(row)
+        if cast_time is not None:
+            merged["castTime"] = cast_time
+        else:
+            merged.pop("castTime", None)
         # Ce qu'on mesure est un delta depuis le pull : ca ne s'ecrit que dans
         # un timer qui compte depuis le pull. La phase 1 commence au pull, donc
         # sa mesure a la meme origine — elle est juste mieux isolee.
@@ -647,6 +760,10 @@ def merge_timer(existing: dict, row):
     cadence = source or row
     if cadence["repeatInterval"]:
         merged["repeatInterval"] = cadence["repeatInterval"]
+    elif cadence.get("noRepeat"):
+        # Cadence jugee non publiable (apply_cadence_rules) : une valeur
+        # ecrite par un passage precedent ne doit pas survivre.
+        merged.pop("repeatInterval", None)
     if is_variable(cadence):
         merged["variable"] = True
     else:
@@ -668,6 +785,8 @@ def is_variable(source) -> bool:
 
 def new_timer(row):
     timer = {"trigger": "PULL", "time": row["time"], "spellId": row["spellId"], "bar": True}
+    if publishable_cast_time(row) is not None:
+        timer["castTime"] = publishable_cast_time(row)
     if row["repeatInterval"]:
         timer["repeatInterval"] = row["repeatInterval"]
     if row["variable"]:
@@ -726,6 +845,10 @@ def merge_header(args, existing, proposed_phases=None):
         header["encounterId"] = args.encounter
     if args.zone:
         header["zone"] = args.zone
+    if args.extra_npc_id:
+        npc_ids = sorted(set(lua_array(header.get("npcIds") or {})) | set(args.extra_npc_id))
+        # Forme d'une table Lua parsee (cles 1..n), celle que lua_value emet.
+        header["npcIds"] = dict(enumerate(npc_ids, 1))
     if "flavors" not in header:
         header["flavors"] = {args.flavor: True}
     if proposed_phases and not header.get("phases"):
@@ -862,6 +985,9 @@ def parse_args(argv=None):
                              "filtre ce rapport sur ce boss (un CODE:FIGHT explicite n'est pas filtre)")
     parser.add_argument("--partition", type=int, help="partition WCL (une par version/saison)")
     parser.add_argument("--npc-id", type=int, required=needed, help="npcId du boss, cle du fichier de data")
+    parser.add_argument("--extra-npc-id", type=int, action="append", default=[],
+                        help="autre PNJ de la rencontre (conseil), repetable : ses casts "
+                             "comptent et il rejoint `npcIds`")
     parser.add_argument("--flavor", required=needed, choices=FLAVORS)
     parser.add_argument("--raid", required=needed, help="dossier de zone (raid, donjon ou zone de monde), ex. Onyxias_Lair")
     parser.add_argument("--kind", choices=["raid", "dungeon", "world"],
@@ -1069,7 +1195,8 @@ def main(argv=None) -> int:
 
     print(f"analyse de {len(reports)} log(s)...")
     stats, used, phase_report = collect(token, reports, args.npc_id, args.verbose,
-                                        existing_phases, args.phases)
+                                        existing_phases, args.phases,
+                                        set(args.extra_npc_id))
     line = rate_limit_line(token)
     if line:
         print(line)
@@ -1088,6 +1215,15 @@ def main(argv=None) -> int:
               % (len(rare), args.min_reports,
                  ", ".join("%s (%s)" % (spell, clean_text(stats[spell].get("name") or "?"))
                            for spell in rare)))
+    rows, dropped, cut = apply_cadence_rules(rows)
+    if cut:
+        print("%d sort(s) sans repetition (rafale ou cadence dispersee, barre sur la "
+              "premiere occurrence) : %s" % (len(cut), ", ".join(cut)))
+    if dropped:
+        print("%d sort(s) ecarte(s), lances des le pull sans cadence utile : %s"
+              % (len(dropped), ", ".join("%s (%s)" % (row["spellId"],
+                                                       clean_text(row.get("name") or "?"))
+                                         for row in dropped)))
     if not rows:
         print("aucun sort retenu : baisse --min-reports.", file=sys.stderr)
         return 1
@@ -1095,6 +1231,13 @@ def main(argv=None) -> int:
     proposed = report_phases(phase_report, existing_phases, used, args)
 
     existing_timers = lua_array(existing.get("timers") or {}) if existing else []
+    stale = sorted({row["spellId"] for row in dropped}
+                   & {timer.get("spellId") for timer in existing_timers})
+    if stale:
+        # Sans ligne mesuree, merge_timers le garderait tel quel en silence.
+        print("attention : timer(s) existant(s) pour un sort ecarte, conserve(s) tel(s) "
+              "quel(s), a retirer a la main ou avec --replace : %s"
+              % ", ".join(str(spell) for spell in stale), file=sys.stderr)
     if existing_timers:
         kept = sum(1 for timer, row in merge_timers(existing_timers, rows) if row is None)
         print("fusion avec %s : %d timer(s) existant(s), %d conserve(s) tel(s) quel(s)."

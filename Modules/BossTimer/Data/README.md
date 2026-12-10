@@ -24,7 +24,7 @@ ns.BossTimerData[<npcId>] = {
     kind        = "raid",          -- "raid" | "dungeon" | "world" (defaut : deduit de l'instance)
     encounterId = <id>,            -- optionnel, pour ENCOUNTER_START (Cata+, retail)
     instanceId  = <id>,            -- optionnel, informatif (GetInstanceInfo)
-    npcIds      = { <id>, ... },   -- optionnel, autres boss de la meme rencontre (conseil)
+    npcIds      = { <id>, ... },   -- optionnel, autres PNJ de la rencontre (conseil, adds, clones)
     flavors     = { vanilla = true },
     zone        = "<zone>",        -- affichage, /mbs boss list
     inactivity  = <s>,             -- optionnel, delai d'inactivite avant reset (world boss : 45)
@@ -121,6 +121,7 @@ phase démarrent, et le cadre boss/phase/chrono se met à jour.
 | `bar` | non | `false` pour un timer sans barre |
 | `variable` | non | timing non déterministe : barre grisée et préfixée `~` |
 | `castStart` | non | déclencher sur `SPELL_CAST_START` au lieu de `SPELL_CAST_SUCCESS` |
+| `castTime` | non | durée d'incantation mesurée (s), écrite par le générateur sur un timer `PULL` (≥ 5 mesures, écart type ≤ 0,3 s, ≥ 0,8 s). Le moteur reconnaît le sort en jeu à cette durée (le spellID est secret sur Forever) et recale la barre ; voir « resynchro » du `spellId` |
 | `testTime` | non | délai utilisé par `/mbs test boss <npcId>` pour les triggers sans échéance connue |
 | `color` | non | `{ r, g, b }` |
 
@@ -191,6 +192,27 @@ Ce qu'il faut savoir :
 
 `--replace` écrase sans fusionner. Un fichier que le parseur ne sait pas relire
 arrête le passage **avant** tout appel API, plutôt que d'être écrasé.
+
+**Cadences non publiées.** Le moteur répète une barre sans notion de phase.
+Une cadence mesurée n'est donc écrite que si elle est une vraie horloge :
+
+- sous 5 s (`MIN_TIMER_INTERVAL`) : rafale d'une même mécanique ou sort continu ;
+- écart-type supérieur à la cadence : trou entre phases (Cleave d'Onyxia,
+  absent pendant la phase en vol).
+
+Le timer garde alors une barre sur sa première occurrence, sans répétition, et
+une cadence écrite par un passage précédent est retirée. Un sort lancé avant
+5 s sans cadence utile est écarté ; s'il avait déjà un timer, la console le
+signale au lieu de le garder en silence.
+
+**Rencontre à plusieurs PNJ : `--extra-npc-id`** (répétable). Les casts de ces
+PNJ comptent avec ceux de `--npc-id`, et ils rejoignent `npcIds`. Limite : un
+même sort lancé par deux PNJ donne la cadence combinée (deux chasseresses à
+13 s publient 7 s), fausse dès que l'une meurt.
+
+**Cache partagé avec `wcl_report`.** Les casts ennemis sont demandés avec les
+ressources, comme `wcl_report --positions` ou `--positions-lite` : un boss déjà
+analysé pour les strats se régénère en `--offline`, sans point d'API.
 
 ## Vérification
 

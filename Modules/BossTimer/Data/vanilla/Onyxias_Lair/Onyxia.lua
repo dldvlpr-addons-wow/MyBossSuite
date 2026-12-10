@@ -1,96 +1,135 @@
--- Onyxia — Classic Era (npcId 10184)
+-- Onyxia — flavor vanilla (npcId 10184)
 --
--- ATTENTION : timings PROVISOIRES. Ce fichier sert de reference de format ; il
--- doit etre regenere par `tools/wcl-ingest` (mediane sur N logs, partition
--- correspondant a ce flavor) avant tout usage serieux. Les entrees non encore
--- mesurees portent `provisional = true`.
+-- GENERE PAR tools/wcl-ingest/wcl_ingest.py — mediane des deltas mesures.
+-- Rencontre WCL : ? | logs retenus : 30
+-- Les timers marques `variable` ont un ecart-type eleve : mecanique non
+-- deterministe, la barre s'affiche comme incertaine.
 --
--- Les phases, elles, ne sont pas des timings : Onyxia decolle a 65 % et se
--- repose a 40 %, c'est la mecanique du combat, pas une mesure.
+-- Un timer PHASE compte depuis l'entree dans sa phase : il n'est mesure que
+-- si cette borne a pu etre situee dans le log (seuil de vie rejoue, cast
+-- declencheur, phaseTransitions). Sinon son `time` reste ecrit a la main et
+-- il reste `provisional`. Meme mot sur une phase : entree proposee, a relire.
+-- `-- TODO phase ?` marque un sort dont le premier cast se disperse alors que
+-- sa cadence est serree : la signature d'un sort qui attend une phase.
 --
--- Cle = npcId, jamais le nom : le nom du boss est localise (clients FR/DE/RU),
--- indexer dessus casse des qu'on sort d'un client EN. `name` est un champ
--- d'affichage uniquement.
+-- Regeneration : `repeatInterval`, `variable`, `provisional` et le `time`
+-- mesure sont reecrits ; `time` est retire d'un timer CAST/HEALTH ;
+-- `encounterId` et `zone` prennent la valeur de --encounter / --zone si
+-- donnes. Phases, seuils, libelles, annonces et tout autre champ ecrit a la
+-- main dans la table du boss sont conserves. Les commentaires et tout code
+-- hors de cette table sont regeneres : ne rien ecrire a la main en dehors.
 
 local _, ns = ...
 
 ns.BossTimerData[10184] = {
-    name        = "Onyxia",       -- display only
+    name        = "Onyxia",
     kind        = "raid",
-    encounterId = 1084,           -- retail / classic recent
-    instanceId  = 249,
+    encounterId = 1084,
     flavors     = { vanilla = true },
     zone        = "Onyxia's Lair",
-    provisional = true,
-
-    phases = {
-        { name = "Sol" },
-        { name = "Vol",  trigger = "HEALTH", threshold = 0.65, alert = "Phase 2", testTime = 20 },
-        { name = "Sol",  trigger = "HEALTH", threshold = 0.40, alert = "Phase 3", testTime = 40 },
-    },
-
-    timers = {
-        -- Phase 1 : Flame Breath, cadence mesuree a affiner.
+    timers      = {
+        -- 30 log(s), sigma pull 0.92s / interval 46.5s
+        {
+            trigger  = "PULL",
+            time     = 5.9,
+            spellId  = 19983,
+            bar      = true,
+            variable = true,
+        },
+        -- 30 log(s), sigma pull 3.01s / interval 60.49s
+        {
+            trigger  = "PULL",
+            time     = 16.1,
+            spellId  = 18435,
+            castTime = 2,
+            announce = "Sortez du cône",
+            flash    = true,
+            bar      = true,
+            variable = true,
+        },
+        -- 30 log(s), sigma pull 2.92s / interval 4.66s
         {
             trigger        = "PULL",
-            time           = 12,
-            spellId        = 17086,
-            name           = "Flame Breath",
-            phase          = 1,
-            repeatInterval = 25,
-            warnBefore     = 3,
+            time           = 16.8,
+            spellId        = 18500,
+            castTime       = 1,
+            repeatInterval = 25.3,
             bar            = true,
             variable       = true,
-            provisional    = true,
         },
-        -- Phase 2 : Fireball Volley au cast, Deep Breath annonce quand il part.
+        -- 30 log(s), sigma pull 1.52s / interval 63.91s
         {
-            trigger     = "CAST",
-            spellId     = 18435,
-            name        = "Fireball Volley",
-            phase       = 2,
-            warnBefore  = 3,
-            bar         = true,
-            testTime    = 25,
-            provisional = true,
+            trigger  = "PULL",
+            time     = 19,
+            spellId  = 15847,
+            bar      = true,
+            variable = true,
         },
+        -- 3 log(s), sigma pull 24.82s / interval 4.8s
         {
-            trigger     = "CAST",
-            spellId     = 18431,
-            castStart   = true,
-            name        = "Deep Breath",
-            phase       = 2,
-            announce    = "DEEP BREATH",
-            flash       = true,
-            bar         = false,
-            testTime    = 30,
-            provisional = true,
-        },
-        -- Phase 3 : Flame Breath reprend, relatif a l'atterrissage.
-        {
-            trigger        = "PHASE",
-            phase          = 3,
-            time           = 10,
-            spellId        = 17086,
-            name           = "Flame Breath",
-            repeatInterval = 25,
-            warnBefore     = 3,
+            trigger        = "PULL",
+            time           = 85.8,
+            spellId        = 20311,
+            repeatInterval = 23.7,
             bar            = true,
             variable       = true,
-            provisional    = true,
         },
+        -- 30 log(s), sigma pull 12.6s / interval 2.44s
         {
-            trigger     = "AURA",
-            spellId     = 18431,
-            on          = "player",
-            name        = "Deep Breath",
-            phase       = 2,
-            bar         = false,
-            testTime    = 34,
-            provisional = true,
+            trigger  = "PULL",
+            time     = 152.5,
+            spellId  = 18392,
+            announce = "Écartez-vous de 10 m",
+            bar      = true,
+            variable = true,
+        },
+        -- 18 log(s), sigma pull 46.27s / interval 33.82s
+        {
+            trigger  = "PULL",
+            time     = 227.4,
+            spellId  = 1297517,
+            castTime = 5,
+            bar      = true,
+            variable = true,
+        },
+        -- 18 log(s), sigma pull 46.26s / interval 33.83s
+        {
+            trigger  = "PULL",
+            time     = 228.5,
+            spellId  = 22191,
+            bar      = true,
+            variable = true,
+        },
+        -- 30 log(s), sigma pull 42.71s / interval 12.1s
+        {
+            trigger        = "PULL",
+            time           = 341.7,
+            spellId        = 22686,
+            castTime       = 1.5,
+            repeatInterval = 21.9,
+            announce       = "Remontez les vies",
+            bar            = true,
+            variable       = true,
+        },
+        -- 30 log(s), sigma pull 44.41s / interval 10.39s
+        {
+            trigger        = "PULL",
+            time           = 371.2,
+            spellId        = 19633,
+            repeatInterval = 31.5,
+            bar            = true,
+            variable       = true,
+        },
+        -- 4 log(s), sigma pull 103.24s / interval 10.32s
+        {
+            trigger  = "PULL",
+            time     = 394.9,
+            spellId  = 20279,
+            bar      = true,
+            variable = true,
         },
     },
 }
 
--- Alias retail / Cata+ : ENCOUNTER_START livre un encounterID, pas un npcId.
+-- ENCOUNTER_START livre un encounterID, pas un npcId.
 ns.BossTimerEncounter[1084] = 10184

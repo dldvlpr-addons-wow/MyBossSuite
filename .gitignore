@@ -14,3 +14,6 @@ __pycache__/
 # Data extraite des boss mods installes localement : jamais versionnee.
 # Voir tools/bossmod-extract/ — la sortie va dans le dossier AddOns du client.
 MyBossSuite_BossModData/
+
+# Listes de combats ecrites par tools/wcl-ingest/forever/chercher_boss_sans_classement.py.
+tools/wcl-ingest/forever/boss-*.txt

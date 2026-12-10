@@ -103,6 +103,14 @@ for variant in "" "--forever"; do
         status=1
     fi
 done
+# Raids WoW Forever avec la data reelle du depot : pull, barres, fin, repli.
+if output=$("$LUA" tests/run_forever_raids.lua 2>&1); then
+    echo "  ok   [raids Forever, data reelle] $(printf '%s' "$output" | tail -n 1)"
+else
+    echo "  FAIL [raids Forever, data reelle]"
+    printf '%s\n' "$output" | grep -E "FAIL|lua5" | sed 's/^/        /'
+    status=1
+fi
 
 echo
 echo "== ingestion WCL (logique de classement, sans reseau)"

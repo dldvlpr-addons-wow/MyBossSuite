@@ -408,6 +408,8 @@ end
 function M:FireTimer(def, subtitle)
     if def.once and def.fired then return end
     def.fired = true
+    def.firedAt = GetTime()   -- le recalage par incantation s'en sert (echeance deja passee)
+    def.castFired = nil       -- tir naturel ; ResyncOnCast le repose apres un tir force
 
     EventBus:Fire("BOSS_TIMER_FIRED", def)
 
@@ -433,7 +435,11 @@ function M:FireTimer(def, subtitle)
     if def.repeatInterval and not def.once then
         self:ScheduleNext(def, def.repeatInterval)
     else
-        self:StopBar(def)
+        -- Pas de suite : on coupe aussi l'echeance, la pre-alerte et le compte a
+        -- rebours encore programmes (tir force avant l'echeance par un cast).
+        -- Appele depuis l'echeance elle-meme, rien d'autre n'est en attente : le
+        -- Scheduler retire sa cle avant le rappel.
+        self:CancelTimerDef(def)
     end
 end
 
@@ -540,6 +546,7 @@ function M:BuildLookups(def, difficultyId)
         local timer = timers[i]
         timer.key     = timer.key or ("t" .. i)
         timer.fired   = false
+        timer.firedAt, timer.castFired = nil, nil
         timer.isPhase = nil
         timer.skipped = not AppliesToDifficulty(timer, difficultyId)
         if not timer.skipped then
@@ -678,7 +685,9 @@ end
 
 --- Dispatch d'une entree declenchee (timer ou phase) par le combat log, un
 -- emote, une mort ou un seuil de vie.
-function M:Trigger(entry, reason, subtitle)
+-- `elapsed` : l'evenement observe date de tant de secondes (recalage sur le
+-- debut d'une incantation, vu a sa fin).
+function M:Trigger(entry, reason, subtitle, elapsed)
     if entry.isPhase then
         return self:SetPhase(entry.index, reason)
     end
@@ -691,7 +700,7 @@ function M:Trigger(entry, reason, subtitle)
     if entry.repeatInterval then
         -- Timer PULL/PHASE avec spellId : resynchro sur l'observation.
         entry.fired = true
-        self:ScheduleNext(entry, entry.repeatInterval)
+        self:ScheduleNext(entry, math.max(entry.repeatInterval - (elapsed or 0), 0.1))
         return true
     end
     return false
@@ -719,6 +728,162 @@ function M:UnregisterEmoteEvents()
     for i = 1, #EMOTE_EVENTS do
         self:UnregisterEvent(EMOTE_EVENTS[i])
     end
+end
+
+--------------------------------------------------------------------------------
+-- Recalage sur les incantations d'unite (Forever)
+--------------------------------------------------------------------------------
+-- Forever n'a pas de combat log lisible, mais UNIT_SPELLCAST_START / SUCCEEDED
+-- arrivent. Leur spellID est secret et on ne sait pas en clair qu'une unite est
+-- le boss : seuls servent le jeton d'unite, l'heure de l'evenement et la duree
+-- START -> SUCCEEDED mesuree par GetTime(). Le timer PULL qui porte un `castTime`
+-- voisin de cette duree, dont l'echeance est proche, est reconnu comme le sort
+-- qui vient d'avoir lieu. Duree + fenetre font office d'identification ; plusieurs
+-- candidats = ambigu, on ne recale rien.
+local CAST_EVENTS = {
+    "UNIT_SPELLCAST_START", "UNIT_SPELLCAST_SUCCEEDED",
+    "UNIT_SPELLCAST_STOP", "UNIT_SPELLCAST_INTERRUPTED",
+}
+-- boss1..5 n'est pas garanti sur Forever : on ecoute aussi target, focus et les
+-- nameplates, comme DBM. Le meme cast arrive sur plusieurs unites (dedoublonne).
+local CAST_UNITS = { target = true, focus = true }
+for i = 1, 5 do CAST_UNITS["boss" .. i] = true end
+for i = 1, 40 do CAST_UNITS["nameplate" .. i] = true end
+
+local CAST_MATCH_TOLERANCE = 0.25   -- |duree mesuree - castTime|, en s
+local CAST_DEDUPE_TIME     = 0.2    -- meme fin de cast vue sur deux unites, en s
+local CAST_DEDUPE_DURATION = 0.1    -- ... et meme duree : deux casts distincts simultanes restent distincts
+-- Fenetre autour de l'echeance. Premiere occurrence : minimum fixe (8 s ; 15 s
+-- pour un timer `variable`, dont l'ecart-type > 2,5 s, VARIABLE_STDEV du
+-- generateur, fait deriver l'echeance de +/- 5 s et plus). Une repetition
+-- s'elargit a 25 % (50 % si variable) de l'intervalle, car la derive s'y
+-- accumule ; sans cela un cast d'add loin de la 1re occurrence passerait. Un
+-- timer variable est plafonne a intervalle / 3 : au-dela la fenetre ne
+-- distinguerait plus rien.
+-- ponytail: seuils choisis, pas mesures ; a affiner sur des logs en jeu.
+local CAST_WINDOW_MIN, CAST_WINDOW_SHARE = 8, 0.25
+local CAST_WINDOW_VARIABLE_MIN, CAST_WINDOW_VARIABLE_SHARE = 15, 0.5
+
+function M:RegisterCastEvents()
+    self.castStarts = {}
+    for i = 1, #CAST_EVENTS do
+        self:RegisterEvent(CAST_EVENTS[i], "OnUnitCast")
+    end
+    -- Une unite qui change ou disparait ne finira pas son cast sous ce jeton :
+    -- on oublie son START, sinon un SUCCEEDED bien plus tard mesurerait une
+    -- duree fausse.
+    self:RegisterEvent("PLAYER_TARGET_CHANGED", "OnCastUnitChanged")
+    self:RegisterEvent("PLAYER_FOCUS_CHANGED", "OnCastUnitChanged")
+    self:RegisterEvent("NAME_PLATE_UNIT_REMOVED", "OnCastUnitChanged")
+end
+
+function M:OnCastUnitChanged(event, unit)
+    local starts = self.castStarts
+    if not starts then return end
+    if event == "PLAYER_TARGET_CHANGED" then
+        starts.target = nil
+    elseif event == "PLAYER_FOCUS_CHANGED" then
+        starts.focus = nil
+    elseif not ns.IsSecret(unit) and CAST_UNITS[unit] then
+        starts[unit] = nil
+    end
+end
+
+function M:UnregisterCastEvents()
+    self.castStarts, self.lastCastAt, self.lastCastDuration = nil, nil, nil
+    for i = 1, #CAST_EVENTS do
+        self:UnregisterEvent(CAST_EVENTS[i])
+    end
+    self:UnregisterEvent("PLAYER_TARGET_CHANGED")
+    self:UnregisterEvent("PLAYER_FOCUS_CHANGED")
+    self:UnregisterEvent("NAME_PLATE_UNIT_REMOVED")
+end
+
+--- Ecart (s) entre `reference` et l'echeance du timer : negatif = l'echeance
+-- n'est pas encore passee ; nil si le timer n'est pas dans la fenetre.
+local function CastDelta(timer, reference)
+    local interval = timer.repeatInterval or 0
+    local window = timer.variable and CAST_WINDOW_VARIABLE_MIN or CAST_WINDOW_MIN
+    if timer.fired then
+        window = math.max(window, interval * (timer.variable and CAST_WINDOW_VARIABLE_SHARE
+            or CAST_WINDOW_SHARE))
+    end
+    if timer.variable and interval > 0 then window = math.min(window, interval / 3) end
+    local delta
+    if timer.dueAt and Scheduler:IsScheduled(TimerPrefix(timer) .. "fire") then
+        delta = reference - timer.dueAt
+    end
+    -- Echeance deja franchie : la barre a ete relancee, le cast arrive en retard.
+    -- Pas apres un tir force par un cast (`castFired`) : la barre repose alors sur
+    -- une observation, peut-etre fausse ; un cast de plus ne dit pas lequel des
+    -- deux est le vrai, et le recaler encore ferait sauter la barre.
+    if timer.firedAt and timer.repeatInterval and not timer.castFired then
+        local late = reference - timer.firedAt
+        if late >= 0 and (not delta or math.abs(late) < math.abs(delta)) then delta = late end
+    end
+    if delta and math.abs(delta) <= window then return delta end
+end
+
+--- Un cast de `duration` s vient de finir (`startedAt` = son debut).
+function M:ResyncOnCast(duration, startedAt, now)
+    local timers = self.def and self.def.timers or EMPTY
+    local found, foundDelta, count
+    count = 0
+    for i = 1, #timers do
+        local timer = timers[i]
+        if timer.trigger == "PULL" and timer.castTime and not timer.skipped
+            and math.abs(duration - timer.castTime) <= CAST_MATCH_TOLERANCE
+            and TimerInPhase(timer, self.phase or 1) then
+            -- Un timer `castStart` vise le debut de l'incantation.
+            local delta = CastDelta(timer, timer.castStart and startedAt or now)
+            if delta then
+                count = count + 1
+                found, foundDelta = timer, delta
+            end
+        end
+    end
+    if count ~= 1 then return end   -- aucun, ou ambigu : on ne recale jamais a tort
+
+    -- Echeance pas encore passee : le sort a lieu maintenant, on le declenche
+    -- (FireTimer reprogramme a repeatInterval) ; puis dans tous les cas la
+    -- resynchro existante recale la suite sur l'observation.
+    local elapsed = found.castStart and (now - startedAt) or 0
+    if foundDelta < 0 then
+        self:FireTimer(found)
+        found.castFired = true
+    end
+    if foundDelta >= 0 or elapsed > 0 then
+        self:Trigger(found, "cast-unit", nil, elapsed)
+    end
+    ns.Debug("recalage cast", TimerLabel(found), ("%+.1fs"):format(foundDelta))
+end
+
+--- START / SUCCEEDED / STOP / INTERRUPTED d'une unite : `unit` est le seul
+-- argument lisible, castGUID et spellID sont secrets sur un boss.
+function M:OnUnitCast(event, unit)
+    local starts = self.castStarts
+    if not starts or ns.IsSecret(unit) or not CAST_UNITS[unit] then return end
+    if event == "UNIT_SPELLCAST_START" then
+        -- Garde-fou : ni le joueur ni une unite amie (target / focus / nameplate
+        -- peuvent l'etre). UnitCanAttack("player", "player") vaut false.
+        -- ponytail: un PNJ hostile non-boss de duree voisine passe ce filtre ;
+        -- seule la fenetre autour de l'echeance l'ecarte.
+        if _G.UnitCanAttack and not UnitCanAttack("player", unit) then return end
+        starts[unit] = GetTime()
+        return
+    end
+    local startedAt = starts[unit]
+    starts[unit] = nil
+    if event ~= "UNIT_SPELLCAST_SUCCEEDED" or not startedAt then return end
+
+    local now = GetTime()
+    local duration = now - startedAt
+    if self.lastCastAt and now - self.lastCastAt < CAST_DEDUPE_TIME
+        and math.abs(duration - self.lastCastDuration) < CAST_DEDUPE_DURATION then
+        return
+    end
+    self.lastCastAt, self.lastCastDuration = now, duration
+    self:ResyncOnCast(duration, startedAt, now)
 end
 
 --- `sync` : { elapsed, phase, phaseElapsed, sender } quand l'engage vient d'un
@@ -774,6 +939,14 @@ function M:Engage(npcId, guid, sync)
 
     self:Repeat("healthPoll", HEALTH_POLL_INTERVAL, function() self:PollHealth() end)
     if #self.emoteTriggers > 0 then self:RegisterEmoteEvents() end
+    -- Abonnement aux incantations seulement si un timer sait les reconnaitre.
+    for i = 1, #(def.timers or EMPTY) do
+        local timer = def.timers[i]
+        if timer.trigger == "PULL" and timer.castTime and not timer.skipped then
+            self:RegisterCastEvents()
+            break
+        end
+    end
 
     -- Sans combat log (retail 12.x), lastActivity n'avance que par la vie du
     -- boss : le chien de garde couperait un combat reel. Fin par le groupe.
@@ -896,6 +1069,7 @@ function M:Disengage(reason)
     Scheduler:CancelPrefix("BossTimer_")
     self:CancelAllTimers()
     self:UnregisterEmoteEvents()
+    self:UnregisterCastEvents()
     self:ClearBars()
     self:HidePhaseFrame()
     Alerts:Hide(ALERT_KEY)
