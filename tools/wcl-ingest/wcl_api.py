@@ -70,8 +70,11 @@ def use_site(site: str) -> None:
     ACTIVE_SITE = host
     TOKEN_URL = "https://%s/oauth/token" % host
     AUTHORIZE_URL = "https://%s/oauth/authorize" % host
-    API_URL = "https://%s/api/v2/client" % host
-    USER_API_URL = "https://%s/api/v2/user" % host
+    # forever.warcraftlogs.com rend le jeton mais refuse l'API (HTTP 401) : son
+    # API passe par www, et c'est le jeton qui la fait servir les donnees Forever.
+    api_host = "www.warcraftlogs.com" if host == "forever.warcraftlogs.com" else host
+    API_URL = "https://%s/api/v2/client" % api_host
+    USER_API_URL = "https://%s/api/v2/user" % api_host
     ACTIVE_API_URL = API_URL
 
 

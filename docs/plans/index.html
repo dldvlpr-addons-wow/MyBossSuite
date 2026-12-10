@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Plans de raid Forever</title>
+<meta name="claude:search" content="Plans de raid pour Onyxia, Hyjal Summit et Barrow Deeps sur WoW Forever, tirés de logs WarcraftLogs. Pour chaque boss : schéma de placement par rôle autour du boss avec zones à risque, salle reconstituée depuis les positions des joueurs, déroulement du combat sort par sort et strat écrite. Ressemble à un tableau de raid leader ou à un planificateur de placement.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE everyday guide for a raid team, precise like a tactics sheet
+   IDEA the raid leader's planning board: slate, role tokens, chalked danger rings
+   PICTURE the placement board around the boss, large, beside the room traced from the logs
+   COLOUR slate ground, bone ink, role colours (tank blue, healer green, melee red, ranged amber), boss gold, danger red
+   TYPE Cinzel for names, Inter for everything read
+   LAYOUT raid tabs and boss chips on top; board left and room right; timeline full width; strat below. Phone: stacked */
+:root{color-scheme:dark;--bg:#12171c;--panel:#1a2129;--line:#2c3640;--ink:#ebe6da;--mute:#a7a296;--tank:#4a9eff;--healer:#47c47c;--melee:#ef5a5a;--ranged:#f3a72e;--boss:#e8c547;--danger:#ff4d4d}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;background:var(--bg);color:var(--ink)}
+body{font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(18px,3vw,40px) max(4vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+h1,h2,.boss-name{font-family:Cinzel,Georgia,serif;letter-spacing:-.01em;line-height:1.05;margin:0}
+h1{font-size:clamp(26px,3.4vw,38px)}
+.top{background:#0d1115;border-bottom:1px solid var(--line);padding-bottom:14px}
+.sub{color:var(--mute);margin:6px 0 14px;max-width:70ch}
+.tabs,.chips{display:flex;gap:8px;overflow-x:auto;padding-bottom:4px}
+button{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:6px;min-height:44px;padding:0 14px;cursor:pointer;white-space:nowrap}
+button:hover{border-color:var(--mute)}
+button:focus-visible{outline:2px solid var(--boss);outline-offset:2px}
+button[aria-pressed=true]{background:var(--ink);color:#12171c;border-color:var(--ink)}
+.tabs button{font-family:Cinzel,Georgia,serif;font-weight:700}
+.chips{margin-top:10px}
+.chips button{font-size:14px;min-height:40px;flex:none}
+.chips button.off{opacity:.5}
+.head{display:flex;flex-wrap:wrap;align-items:end;justify-content:space-between;gap:16px;margin-bottom:18px}
+.boss-name{font-size:clamp(28px,4vw,46px)}
+.figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(8.5em,1fr));gap:10px;flex:1 1 460px;max-width:640px}
+.fig-n{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px 12px}
+.fig-n b{display:block;font-size:22px;white-space:nowrap}
+.fig-n span{color:var(--mute);font-size:13px}
+.boards{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:16px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px}
+.card h2{font-size:20px;margin-bottom:4px}
+.card p.cap{color:var(--mute);font-size:14px;margin:0 0 8px}
+.fig{position:relative;min-height:420px}
+.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+svg text{font:13px Inter,system-ui,sans-serif;fill:var(--ink);paint-order:stroke;stroke:var(--panel);stroke-width:4px}
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:14px;margin-top:8px}
+.legend i{display:inline-block;width:12px;height:12px;border-radius:50%;margin-right:6px;vertical-align:-1px}
+.notes{margin:10px 0 0;padding-left:18px;font-size:14px;color:var(--ink)}
+.notes li{margin:4px 0}
+.timeline{margin-top:16px}
+.timeline .fig{min-height:0}
+.strat{margin-top:16px}
+.strat>*{max-width:78ch}
+.strat>.scroll{max-width:none}
+.brief{background:#20262c;border:1px solid var(--boss);border-radius:10px;padding:12px 18px;margin-bottom:16px}
+.brief h2{font-size:20px;color:var(--boss)}
+.brief ul{margin:8px 0 0;padding-left:20px}
+.brief li{margin:6px 0;max-width:90ch}
+.strat h3,.strat h4{font-family:Cinzel,Georgia,serif;font-size:19px;margin:18px 0 6px;break-after:avoid}
+.strat p,.strat li{font-size:15px}
+.strat ul{padding-left:18px}
+.strat .scroll{margin:10px 0}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}
+th{color:var(--mute);font-weight:600}
+code{overflow-wrap:anywhere;font-size:13px}
+.empty{color:var(--mute);padding:40px 0}
+.foot{color:var(--mute);font-size:13px;border-top:1px solid var(--line)}
+@media(max-width:860px){.boards{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){.fig{min-height:340px}table{font-size:13px}th,td{padding:6px 4px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flex;justify-content:space-between;gap:12px;border:0;padding:3px 0}.stack td::before{content:attr(data-l);color:var(--mute);flex:none;max-width:40%}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<header class="band top"><div class="wrap">
+  <h1>Plans de raid WoW Forever</h1>
+  <p class="sub">Placement, salle, déroulement et strat de chaque boss, tirés de kills WarcraftLogs Forever relevés le 10/12/2026. Aucune donnée de wipe : ce qui fait wiper est déduit de ce qui tue.</p>
+  <div class="tabs" id="tabs" role="group" aria-label="Raid"></div>
+  <div class="chips" id="chips" role="group" aria-label="Boss"></div>
+</div></header>
+<main class="band"><div class="wrap" id="main"><p class="empty" id="status">Chargement des données…</p></div></main>
+<footer class="band foot"><div class="wrap">Sources : rapports WCL Forever (10 kills par boss au plus, classement vitesse réparti), outil wcl_report de MyBossSuite. Distances en unités de jeu, environ des mètres, non vérifiées sur carte. Les cartes de salle sont tracées à partir des positions des joueurs dans les logs, pas des cartes du jeu.</div></footer>
+<script>
+{
+const ROLE={tank:['Tank','var(--tank)','T'],healer:['Soigneur','var(--healer)','H'],melee:['DPS mêlée','var(--melee)','M'],ranged:['DPS distance','var(--ranged)','D']};
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt=(n,d=0)=>n==null?'–':Number(n).toLocaleString('fr-FR',{maximumFractionDigits:d});
+const sec=t=>t>=60?Math.floor(t/60)+' min '+String(Math.round(t%60)).padStart(2,'0'):Math.round(t)+' s';
+const main=document.getElementById('main'),tabs=document.getElementById('tabs'),chips=document.getElementById('chips');
+let raids=[],observers=[];
+const DIR={devant:[-60,60],droite:[60,120],'derrière':[120,240],gauche:[240,300]};
+const BAND=z=>{const m=String(z).match(/(\d+)(?:-(\d+))?/);if(!m)return[0,8];return[+m[1],m[2]?+m[2]:+m[1]+10]};
+function arc(cx,cy,r1,r2,a1,a2){const p=(r,a)=>{const t=(a-90)*Math.PI/180;return[cx+r*Math.cos(t),cy+r*Math.sin(t)]};const l=a2-a1>180?1:0;const[a,b]=[p(r2,a1),p(r2,a2)],[c,d]=[p(r1,a2),p(r1,a1)];return`M${a}A${r2},${r2} 0 ${l} 1 ${b}L${c}A${r1},${r1} 0 ${l} 0 ${d}Z`}
+function observe(svg,draw){const ro=new ResizeObserver(()=>draw(svg.clientWidth,svg.clientHeight));ro.observe(svg);observers.push(ro)}
+function board(svg,b){observe(svg,(W,H)=>{
+  const cx=W/2,cy=H/2+6,R=Math.min(W,H)/2-26,max=38,k=R/max;let s='';
+  for(const r of [8,15,25,35])s+=`<circle cx="${cx}" cy="${cy}" r="${r*k}" fill="none" stroke="var(--line)" stroke-dasharray="${r===35?'0':'3 4'}"/>`;
+  const groups={};for(const[role,z]of Object.entries(b.zones)){if(!z||role==='tank'||!DIR[z[1]])continue;(groups[z.join('|')]??=[z,[]])[1].push(role)}
+  let labels='';for(const[z,roles]of Object.values(groups)){const[r1,r2]=BAND(z[0]),d=DIR[z[1]],ro=Math.min(r2,max),col=ROLE[roles[0]][1];
+    s+=`<path d="${arc(cx,cy,r1*k,ro*k,d[0],d[1])}" fill="${col}" fill-opacity=".16" stroke="${col}" stroke-opacity=".6" ${roles.length>1?'stroke-dasharray="8 4"':''}/>`;
+    const a=((d[0]+d[1])/2-90)*Math.PI/180,rm=(r1+ro)/2*k;labels+=`<text x="${(cx+rm*Math.cos(a)).toFixed(1)}" y="${(cy+rm*Math.sin(a)+4).toFixed(1)}" text-anchor="middle" style="font-weight:600">${roles.map(r=>ROLE[r][2]).join(' + ')}</text>`}
+  for(const[a1,a2,r]of b.cones)s+=a2-a1>=360?`<circle cx="${cx}" cy="${cy}" r="${Math.min(r,max)*k}" fill="var(--danger)" fill-opacity=".1" stroke="var(--danger)" stroke-width="1.5"/>`:`<path d="${arc(cx,cy,12,Math.min(r,max)*k,a1,a2)}" fill="var(--danger)" fill-opacity=".16" stroke="var(--danger)" stroke-width="1.5"/>`;
+  for(const[name,r]of b.dangers)s+=`<circle cx="${cx}" cy="${cy}" r="${Math.min(r,max)*k}" fill="var(--danger)" fill-opacity=".07" stroke="var(--danger)" stroke-width="1.5" stroke-dasharray="6 4"/>`;
+  for(const[x,y,role]of b.frame){const px=cx+Math.max(-max,Math.min(max,x))*k,py=cy-Math.max(-max,Math.min(max,y))*k;s+=`<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="${W<520?5:7}" fill="${ROLE[role][1]}" stroke="#0d1115" stroke-width="1.5"/>`}
+  s+=`<circle cx="${cx}" cy="${cy}" r="11" fill="var(--boss)" stroke="#0d1115" stroke-width="2"/><path d="M${cx-7},${cy-16}L${cx},${cy-28}L${cx+7},${cy-16}Z" fill="var(--boss)"/>`;
+  s+=`<text x="${cx}" y="${cy-34}" text-anchor="middle">avant du boss</text>`;
+  s+=labels;
+  for(const r of [8,15,25,35])s+=`<text x="${cx+r*k*.7071+3}" y="${cy+r*k*.7071+14}" fill="var(--mute)">${r} m</text>`;
+  svg.innerHTML=s})}
+function room(svg,b){observe(svg,(W,H)=>{
+  if(!b.cells.length){svg.innerHTML='';return}
+  const c=b.cell,xs=b.cells.map(p=>p[0]*c),ys=b.cells.map(p=>p[1]*c);
+  const x0=Math.min(...xs),x1=Math.max(...xs)+c,y0=Math.min(...ys),y1=Math.max(...ys)+c,pad=18;
+  const k=Math.min((W-2*pad)/(x1-x0),(H-2*pad-20)/(y1-y0)),ox=(W-(x1-x0)*k)/2,oy=(H-20-(y1-y0)*k)/2;
+  const X=x=>ox+(x-x0)*k,Y=y=>oy+(y1-y)*k,mx=Math.log(Math.max(...b.cells.map(p=>p[2]))+1);let s='';
+  for(const[gx,gy,n]of b.cells)s+=`<rect x="${X(gx*c).toFixed(1)}" y="${Y(gy*c+c).toFixed(1)}" width="${(c*k+.6).toFixed(1)}" height="${(c*k+.6).toFixed(1)}" fill="#cfc6b0" fill-opacity="${(.12+.6*Math.log(n+1)/mx).toFixed(2)}"/>`;
+  if(b.track.length>1)s+=`<polyline points="${b.track.map(([x,y])=>X(x).toFixed(1)+','+Y(y).toFixed(1)).join(' ')}" fill="none" stroke="var(--boss)" stroke-width="2" stroke-opacity=".8"/>`;
+  for(const[x,y,role]of b.players)s+=`<circle cx="${X(x).toFixed(1)}" cy="${Y(y).toFixed(1)}" r="5" fill="${ROLE[role][1]}" stroke="#0d1115" stroke-width="1.2"/>`;
+  if(b.boss)s+=`<circle cx="${X(b.boss[0])}" cy="${Y(b.boss[1])}" r="9" fill="var(--boss)" stroke="#0d1115" stroke-width="2"/>`;
+  const bar=10*k;s+=`<line x1="${pad}" x2="${pad+bar}" y1="${H-10}" y2="${H-10}" stroke="var(--ink)" stroke-width="2"/><text x="${pad+bar+6}" y="${H-6}">10 m</text>`;
+  svg.innerHTML=s})}
+function timeline(svg,b){
+  const lanes=b.lanes,narrow=()=>svg.clientWidth<520,rowH=30;
+  const end=Math.max(b.best,...b.lanes.flatMap(l=>l.times).filter(t=>t<=b.best*1.05));
+  const setH=()=>{svg.parentNode.style.height=(70+(lanes.length+1)*rowH*(narrow()?1.6:1))+'px'};setH();
+  observe(svg,(W)=>{
+    const n=W<520,L=n?8:190,top=50,rh=rowH*(n?1.6:1),X=t=>L+(W-L-12)*Math.min(t,end)/end;let s='';
+    if(b.hp.length>1){const hy=h=>8+(top-14)*(1-h/100);s+=`<polyline points="${b.hp.map(([t,h])=>X(t).toFixed(1)+','+hy(h).toFixed(1)).join(' ')}" fill="none" stroke="var(--boss)" stroke-width="1.5"/><text x="${L}" y="${top-2}" fill="var(--mute)">vie du boss</text>`}
+    const step=end>300?60:30;for(let t=0;t<=end;t+=step)s+=`<line x1="${X(t)}" x2="${X(t)}" y1="${top}" y2="${top+(lanes.length+1)*rh}" stroke="var(--line)"/><text x="${X(t)}" y="${top+(lanes.length+1)*rh+16}" text-anchor="middle" fill="var(--mute)">${t>=60?Math.floor(t/60)+':'+String(t%60).padStart(2,'0'):t+' s'}</text>`;
+    lanes.forEach((l,i)=>{const y=top+i*rh,mid=y+(n?rh-10:rh/2),col=l.deaths?'var(--danger)':'var(--ink)';
+      s+=`<text x="${n?L:L-10}" y="${n?y+14:mid+4}" text-anchor="${n?'start':'end'}" fill="${col}">${esc(l.spell.length>24?l.spell.slice(0,23)+'…':l.spell)}${l.deaths?' · '+l.deaths+' †':''}</text>`;
+      for(const t of l.times)if(t<=end)s+=`<rect x="${(X(t)-2).toFixed(1)}" y="${mid-7}" width="4" height="14" rx="1" fill="${col}"/>`});
+    const y=top+lanes.length*rh,mid=y+(n?rh-10:rh/2);
+    s+=`<text x="${n?L:L-10}" y="${n?y+14:mid+4}" text-anchor="${n?'start':'end'}" fill="var(--mute)">morts, tous les kills</text>`;
+    for(const t of b.allDeaths)if(t<=end)s+=`<circle cx="${X(t).toFixed(1)}" cy="${mid}" r="3" fill="var(--danger)" fill-opacity=".35"/>`;
+    for(const t of b.bestDeathTimes)s+=`<circle cx="${X(t).toFixed(1)}" cy="${mid}" r="5" fill="var(--danger)"/>`;
+    svg.innerHTML=s;setH()})}
+function render(raid,boss){
+  for(const o of observers)o.disconnect();observers=[];
+  tabs.innerHTML=raids.map(r=>`<button type="button" data-z="${esc(r.zone)}" aria-pressed="${r===raid}">${esc(r.title)}</button>`).join('');
+  chips.innerHTML=raid.bosses.map(b=>`<button type="button" data-b="${esc(b.id)}" aria-pressed="${b===boss}">${esc(b.name)}</button>`).join('')+raid.missing.map(m=>`<button type="button" class="off" data-m="${esc(m.id)}" aria-pressed="${boss&&boss.id===m.id}">${esc(m.name)}</button>`).join('');
+  if(!boss.lanes){main.innerHTML=`<div class="head"><p class="boss-name">${esc(boss.name)}</p></div><p class="empty">Aucun kill au classement WCL Forever au 10/12/2026 : pas de log, pas de plan. Il faut des codes de rapport (wipes compris) pour l'analyser.</p>`;return}
+  const killers=boss.topKillers.map(([s,n])=>`${esc(s)} (${n})`).join(', ')||'aucun';
+  const zones=Object.entries(boss.zones).filter(([,z])=>z).map(([r,z])=>`<li><b style="color:${ROLE[r][1]}">${ROLE[r][0]}</b> : ${esc(z[0])}, ${esc(z[1])}</li>`).join('');
+  main.innerHTML=`<div class="head"><p class="boss-name">${esc(boss.name)}</p><div class="figs">
+   <div class="fig-n"><b>${boss.kills}</b><span>kills analysés</span></div>
+   <div class="fig-n"><b>${sec(boss.best)}</b><span>meilleur kill, ${boss.bestDeaths} mort${boss.bestDeaths>1?'s':''}</span></div>
+   <div class="fig-n"><b>${sec(boss.medianDuration)}</b><span>durée médiane</span></div>
+   <div class="fig-n"><b>${fmt(boss.medianDeaths,1)}</b><span>morts par kill, médiane</span></div></div></div>
+  ${boss.brief?`<section class="brief"><h2>En bref</h2>${boss.brief}</section>`:''}
+  <div class="boards">
+   <section class="card"><h2>Placement type</h2><p class="cap">Repère du boss, avant vers le haut. Points : joueurs du meilleur kill. Zones teintées : placement conseillé par rôle (T tank, H soigneurs, M mêlée, D distance). Rouge : zones touchées par les sorts du boss (pointillé : relevé par l'outil, plein : mesuré dans l'analyse).${boss.bossGuess?' Repère supposé (plusieurs ennemis) : à confirmer.':''}</p>
+    <div class="fig"><svg id="board" role="img" aria-label="Placement des rôles autour du boss"></svg></div>
+    <div class="legend">${Object.values(ROLE).map(r=>`<span><i style="background:${r[1]}"></i>${r[0]}</span>`).join('')}<span><i style="background:var(--boss)"></i>Boss</span></div>
+    <ul class="notes">${zones}${boss.cones.map(c=>`<li><b style="color:var(--danger)">Zone rouge pleine</b> : ${esc(c[3])} (mesuré dans l'analyse, ${c[2]} m)</li>`).join('')}${boss.notes.map(n=>`<li>${esc(n)}</li>`).join('')}</ul></section>
+   <section class="card"><h2>Salle</h2><p class="cap">Tracée depuis les positions des joueurs sur tous les kills (plus clair = plus fréquenté). Trait doré : trajet du boss ; points : joueurs du meilleur kill. Orientation non vérifiée.</p>
+    <div class="fig"><svg id="room" role="img" aria-label="Salle du boss reconstituée depuis les logs"></svg></div>
+    <p class="cap" style="margin-top:8px">Ce qui tue le plus : ${killers}.</p></section></div>
+  <section class="card timeline"><h2>Déroulement du meilleur kill</h2><p class="cap">Une piste par sort dangereux : chaque trait est un cast. Rouge : sort qui a tué († = morts sur tous les kills). Dernière piste : morts de tous les kills (pâles) et du meilleur kill (pleines).</p>
+   <div class="fig"><svg id="tl" role="img" aria-label="Chronologie des sorts du boss"></svg></div></section>
+  <article class="card strat"><h2>Strat détaillée</h2>${boss.strat||'<p class="empty">Pas de strat écrite.</p>'}</article>`;
+  board(document.getElementById('board'),boss);room(document.getElementById('room'),boss);timeline(document.getElementById('tl'),boss)}
+function route(){const id=location.hash.slice(2);for(const r of raids){const b=r.bosses.find(x=>x.id===id)||r.missing.find(x=>x.id===id);if(b)return render(r,b)}render(raids[0],raids[0].bosses[0])}
+document.addEventListener('click',e=>{const t=e.target.closest('button');if(!t)return;const z=t.dataset.z;if(z){const r=raids.find(x=>x.zone===z);location.hash='b'+r.bosses[0].id}else if(t.dataset.b||t.dataset.m)location.hash='b'+(t.dataset.b||t.dataset.m)});
+window.addEventListener('hashchange',route);
+fetch('data.json').then(r=>{if(!r.ok)throw new Error('HTTP '+r.status);return r.json()}).then(d=>{raids=d;route()}).catch(err=>{document.getElementById('status').textContent='Données introuvables ('+err.message+').'});
+}
+</script>
+</body>
+</html>
