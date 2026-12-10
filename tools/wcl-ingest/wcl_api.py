@@ -674,10 +674,9 @@ query {
 """
 
 
-def rate_limit_line(token: str):
-    """« points API : X / Y cette heure » apres un passage, ou None.
-
-    Diagnostic : son echec ne coute qu'une ligne en moins."""
+def rate_limit_info(token: str):
+    """{limitPerHour, pointsSpentThisHour, pointsResetIn}, ou None (hors ligne,
+    API muette) : un diagnostic, jamais une raison d'echouer."""
     if OFFLINE:
         return None
     try:
@@ -686,6 +685,14 @@ def rate_limit_line(token: str):
         return None
     info = data.get("rateLimitData") or {}
     if not isinstance(info, dict) or info.get("limitPerHour") is None:
+        return None
+    return info
+
+
+def rate_limit_line(token: str):
+    """« points API : X / Y cette heure » apres un passage, ou None."""
+    info = rate_limit_info(token)
+    if info is None:
         return None
     return ("points API : %s / %s cette heure (remise a zero dans %s s)"
             % (info.get("pointsSpentThisHour"), info.get("limitPerHour"),
@@ -725,6 +732,8 @@ def add_source_arguments(parser) -> None:
                         help="[--encounter] taille de raid du classement")
     parser.add_argument("--kills-only", action="store_true",
                         help="[--report CODE] seulement les kills, pas les wipes")
+    parser.add_argument("--exclude", action="append", default=[], metavar="CODE:FIGHT",
+                        help="[--encounter] combat a ne pas reprendre (deja analyse), repetable")
     parser.add_argument("--pick", choices=["top", "spread"], default="spread",
                         help="[--encounter] top : les --limit kills les plus rapides ; "
                              "spread (defaut) : --limit kills repartis sur tout le "
@@ -912,8 +921,11 @@ def spread_pick(items: list, limit: int) -> list:
 
 def discover_reports(token: str, encounter_id: int, limit: int, partition: int | None,
                      difficulty: int | None = None, size: int | None = None,
-                     pick: str = "top"):
+                     pick: str = "top", exclude=()):
     """Retourne (nom de la rencontre, [(code, fightID), ...]) depuis le classement.
+
+    `exclude` : combats (code, fightID) deja analyses, retires avant le choix,
+    pour qu'un second lot ne reprenne aucun log du premier.
 
     Le classement est celui de la vitesse : ses premiers rangs sont des kills
     records (skips, burst, phases ecourtees) qui raccourcissent les timers.
@@ -931,7 +943,7 @@ def discover_reports(token: str, encounter_id: int, limit: int, partition: int |
     for ranking in rankings.get("rankings") or []:
         report = (ranking or {}).get("report") or {}
         code, fight = report.get("code"), report.get("fightID")
-        if code and fight and (code, int(fight)) not in seen:
+        if code and fight and (code, int(fight)) not in seen and (code, int(fight)) not in exclude:
             seen.add((code, int(fight)))
             found.append((code, int(fight)))
     chosen = spread_pick(found, limit) if pick == "spread" else found[:limit]
@@ -1150,5 +1162,6 @@ def resolve_reports(token: str, args, need_encounter: bool = False):
         raise WCLError("aucun combat retenu dans les rapports donnes (causes ci-dessus)")
     if args.encounter:
         return discover_reports(token, args.encounter, args.limit, args.partition,
-                                args.difficulty, args.size, args.pick)
+                                args.difficulty, args.size, args.pick,
+                                {parse_report_arg(item) for item in getattr(args, "exclude", None) or []})
     return "", []

@@ -5,10 +5,12 @@ Méthode : `docs/ANALYSE-STRATS.md` sections 2 et 3. Chaque chiffre vient de `ra
 
 ## Onyxia (raid 40)
 
+**PV max** (mesurés sur 20 combats) : Onyxia 6 044 247 · Onyxian Lair Guard 472 079 · Onyxian Whelp 33 044 à 34 399.
+
 ### En bref
 - Tout le raid, au sol (phases 1 et 3) : restez sur le flanc du boss, ni devant ni derrière ; Flame Breath et Cleave touchent le cône avant, Tail Sweep l'arrière, et un joueur non-tank touché par Flame Breath meurt presque toujours.
 - Tout le raid, au pull : personne devant le boss à part le tank, Cleave et Flame Breath ont tué 9 joueurs dans les 25 premières secondes.
-- Tout le raid, après chaque Bellowing Roar (peur, toutes les 23 s en phase 3) : méfiance, le boss se retourne et un Flame Breath ou un Tail Sweep suit dans les 8 s. Soigneurs, remontez les vies juste avant le Roar : Lava Eruption suit 1 s après.
+- Tout le raid, après chaque Bellowing Roar (peur, toutes les 19 à 23 s en phase 3) : méfiance, le boss se retourne et un Flame Breath ou un Tail Sweep suit dans les 8 s. Soigneurs, remontez les vies juste avant le Roar : Lava Eruption suit 1 s après.
 - Tout le raid, en phase 2 (Fireball dès 2 min 40 environ) : restez à 10 m les uns des autres, le splash touche tout joueur à 8 m de la cible. Soigneurs, c'est la phase la plus coûteuse.
 - Tout le raid pendant Deep Breath : restez bien étalés, les souffles qui n'ont touché personne avaient un raid étalé (hypothèse) ; un souffle touché tue.
 - DPS : ne tirez pas les whelps avant le passage en phase 2 (hypothèse), le raid a subi 68 % de dégâts en plus quand ils étaient engagés tôt.
@@ -16,7 +18,7 @@ Méthode : `docs/ANALYSE-STRATS.md` sections 2 et 3. Chaque chiffre vient de `ra
 ### Résumé
 
 - **Ce qui tue** : 127 morts sur 10 kills. Flame Breath 39, Fireball 24, Deep Breath 14, Melee 11, Lava Eruption 11, Cleave 9, Blast Nova 2, Ignite Weapon 2, sans source 15 (mort suivant une mort de masse, probablement re-mort après résurrection : **hypothèse**). 126 morts sur 127 sont des non-tanks ; le tank meurt une fois (Melee).
-- **Ce qui fait wiper** : rien, aucun wipe dans les données. Le risque réel est la mort de masse : un Flame Breath a tué 12 joueurs d'un coup (17 touchés), un Deep Breath en a touché 17.
+- **Ce qui fait wiper** : rien, aucun wipe dans les données. Le risque réel est la mort de masse : un Flame Breath a tué jusqu'à 18 joueurs d'un coup (12 morts et 17 touchés sur un premier lot de 10 kills, 18 morts sur un second), un Deep Breath en a touché 17.
 - **Meilleur kill (414 s, 8 morts)** : la phase aérienne dure 98 s contre 181 s en médiane (146 à 227 s sur les 9 autres), sans mort avant le sol. Pas de Lair Guard, 0 whelp avant 125 s, Deep Breath sans touché.
 
 ### Phases (vie du boss mesurée sur ses événements positionnés)
@@ -41,10 +43,10 @@ Dégâts subis par le raid (médiane des 10 logs, whelps compris) : P1 183k (~1,
 | Ignite Weapon (Lair Guard) | P2 | 158,6 s [145-178] | 23,1 s | 3 logs sur 10 |
 | Blast Nova (Lair Guard) | P2 | 181,1 s [168-201] | 41,2 s | 3 logs sur 10, incantation 5 s |
 | Deep Breath (+ Heated Ground) | P2 | 229,9 s [161-272] | ~20,6 s | 6 logs sur 10, 1 à 3 casts |
-| Bellowing Roar | P3 | 344,9 s [247,5-404,6] | 23,1 s | 7,5 casts/log |
+| Bellowing Roar | P3 | 344,9 s [247,5-404,6] | 19,4-23,1 s | 7,5 casts/log |
 | Knock Away | P3 | 373,1 s [276-442] | 31,6 s | 5 casts/log, 1,2 touché par cast |
 
-Fenêtres dangereuses : (1) le passage P1 vers P2, 120 à 165 s : vague de whelps (4 à 12) et premier Fireball ; (2) toute la P2 : Fireball toutes les 3 s plus whelps (vagues vers 220-265 s et 290-350 s, 17 à 35 whelps vus en P2) ; (3) chaque Bellowing Roar en P3 (toutes les 23 s) : un Flame Breath ou un Tail Sweep tombe dans les 8 s suivantes.
+Fenêtres dangereuses : (1) le passage P1 vers P2, 120 à 165 s : vague de whelps (4 à 12) et premier Fireball ; (2) toute la P2 : Fireball toutes les 3 s plus whelps (vagues vers 220-265 s et 290-350 s, 17 à 35 whelps vus en P2) ; (3) chaque Bellowing Roar en P3 (toutes les 19 à 23 s) : un Flame Breath ou un Tail Sweep tombe dans les 8 s suivantes.
 
 ### Placement par rôle (meilleur kill, une mesure par seconde)
 
@@ -66,7 +68,7 @@ La distance est centre à centre : le tank tenu à ~18-20 correspond au contact 
 
 ### Consignes par sort
 
-- **Flame Breath** (non-tank : 65 coups, 39 morts, soit 60 % de mortalité par coup ; médiane 5,7k contre 5,8k sur tank, le tank ne meurt jamais). Un non-tank touché meurt presque toujours : être hors du cône, voire résistance au feu, **hypothèse** (aucune donnée de buffs). Mort de masse : 12 morts sur un cast en P3, 5 touchés et 4 morts à 255 s dans le meilleur kill ; dans les deux cas le boss s'est tourné après un Roar (facing -1,75 puis -3,17, ~81° en 5 s). Après Roar, un Flame Breath touche 2,6 joueurs en moyenne (27 casts, 7 avec 3 touchés ou plus) contre 1,6 sinon (54 casts, 8 avec 3 ou plus).
+- **Flame Breath** (non-tank : 65 coups, 39 morts, soit 60 % de mortalité par coup ; médiane 5,7k contre 5,8k sur tank, le tank ne meurt jamais). Un non-tank touché meurt presque toujours : être hors du cône, voire résistance au feu, **hypothèse** (aucune donnée de buffs). Mort de masse : 12 morts sur un cast en P3 (18 dans un log d'un second lot), 5 touchés et 4 morts à 255 s dans le meilleur kill ; dans les deux cas le boss s'est tourné après un Roar (facing -1,75 puis -3,17, ~81° en 5 s). Après Roar, un Flame Breath touche 2,6 joueurs en moyenne (27 casts, 7 avec 3 touchés ou plus) contre 1,6 sinon (54 casts, 8 avec 3 ou plus).
 - **Cleave** (9 morts ; médiane 4,9k sur non-tank contre 2,8k sur tank ; 21 % des 43 coups sur non-tank tuent). Un cast à 13 s a tué 3 joueurs dans un log, un autre à 4 s en a tué 1 : au pull, personne devant. 9 morts dans les 25 premières secondes sur 4 logs (Cleave 4, Flame Breath 5) ; 0 sur le meilleur kill.
 - **Fireball** (24 morts, 1075 coups sur non-tank, médiane 3,3k, soit 2 % de mortalité par coup). 12 des 31 morts précédées d'un Fireball n'ont pris qu'un seul coup dans les 8 s : joueur déjà bas, **hypothèse**. Soigneurs : 2,5k/s de dégâts de raid en P2.
 - **Deep Breath** (14 morts, 5,4k médiane sur non-tank, 3,6k à 6,6k, donc létal) : 8 casts dans 6 logs, 6 touchent (2 à 17 joueurs), 2 ne touchent personne ; 11 des 14 morts sont dans 3 casts (3, 4 et 4 morts). Les 2 casts sans touché avaient un raid étalé en x (écart-type 23 à 27 contre 11 à 17 sur les casts qui touchent ; 8 mesures) : **hypothèse**, le tracé du souffle n'est pas dans les logs. Engulfing Flames suit le souffle, 0 dégât mesuré : effet inconnu.

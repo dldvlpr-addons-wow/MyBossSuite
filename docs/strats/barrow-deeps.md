@@ -8,6 +8,8 @@ Lecture : chaque consigne porte le chiffre qui la fonde. Ce qui est déduit sans
 
 ## Khalith the Dreadspinner (encounter 3489)
 
+**PV max** (mesurés sur 19 combats) : Broodweaver Arrax 571 560 · Khalith the Dreadspinner 381 040.
+
 ### En bref
 - Tout le DPS : tuez Arrax d'abord, puis Khalith. Le meilleur kill a fait ça et n'a eu aucun dégât après la mort d'Arrax.
 - Soigneurs : Ruinous Blight touche tout le raid toutes les 25 s, dès 20 s, à la seconde près. Cooldown de soin calé dessus (hypothèse).
@@ -52,6 +54,8 @@ Fenêtre dangereuse : Ruinous Blight (26 k raid sur 25 s) tombe toutes les 25,5 
 
 ## Elder Tangleclaw (encounter 3486)
 
+**PV max** (mesurés sur 19 combats) : Elder Tangleclaw 714 450 · Wind Totem 30 555 · Earth Totem 30 555.
+
 ### En bref
 - Tout le DPS : tuez le Fire Totem en priorité. Son Flame Nova touche tout le raid toutes les 3 s tant qu'il vit.
 - Soigneurs : cooldown de raid au Totemic Resurgence, quand le boss est vers 30 % de vie : 4 totems d'un coup, dont un Fire Totem.
@@ -61,7 +65,7 @@ Fenêtre dangereuse : Ruinous Blight (26 k raid sur 25 s) tombe toutes les 25,5 
 
 
 **Résumé**
-- Ce qui tue : mêlée du boss (2 morts à ~188 s), Crushing Waters du Water Totem (1) et Flame Nova du Fire Totem (1). Dégâts subis surtout : Melee (162 650/combat, dont 88 % sur les tanks).
+- Ce qui tue (20 kills) : mêlée (6 morts : 2 du boss à ~188 s, puis 2 du boss à 214 s et 253 s et 2 de Raging Rumbler sur le 2e lot), Chain Lightning du boss (4 morts, toutes sur le 2e lot, 0 sur le 1er ; 3 d'entre elles au-delà de 213 s, 2 dans la même seconde sur le meilleur kill du 2e lot), Crushing Waters du Water Totem (2) et Flame Nova du Fire Totem (2). Dégâts subis surtout : Melee (162 650/combat, dont 88 % sur les tanks).
 - Ce qui fait wiper : non observé (0 wipe). Plus le combat dure, plus il y a de totems : 2 Summon Totem au meilleur kill (147 s) contre 5-6 sur les combats de 255-306 s.
 - Meilleur kill (147,3 s, 2 morts en fin de combat) : le plus court, donc le moins de cycles de totems. Les 2 morts tombent à 141 s et 144 s, 30 s après le Resurgence de 110 s (4 totems d'un coup). Les 9 autres logs durent 212-306 s.
 
@@ -97,6 +101,8 @@ Fenêtre dangereuse : le Resurgence à 30 % de vie (110 s au meilleur kill, 198 
 
 ## Chillhowl (encounter 3491)
 
+**PV max** (mesurés sur 20 combats) : Chillhowl 781 132.
+
 ### En bref
 - Joueurs ciblés par Stalagmite Upheaval : bougez dès l'incantation et restez à plus de 25 m des autres ciblés. C'est ce qui tue le plus.
 - Tout le raid hors tanks : après chaque Frigid Squall (vers 35 s, puis toutes les 51 s), sortez à plus de 20 m du boss avant 11 s, sinon Furious Smash peut tuer trois joueurs d'un coup (hypothèse sur le timing).
@@ -105,8 +111,8 @@ Fenêtre dangereuse : le Resurgence à 30 % de vie (110 s au meilleur kill, 198 
 
 
 **Résumé**
-- Ce qui tue : Stalagmite Upheaval (6 morts, 1 471 + 1 695 par joueur), Snowlder Toss (4 morts, 3 535 sur un seul joueur) et Furious Smash (3 morts en un seul cast). Dégâts subis surtout : Blizzard (84 680/combat).
-- Ce qui fait wiper : non observé (0 wipe). 14 morts sur 15 sont des non-tanks ; la première mort tombe à 80 s, 14 morts sur 15 après 100 s.
+- Ce qui tue : Stalagmite Upheaval (6 morts sur le 1er lot, 14 sur le 2e ; 1 471 + 1 695 par joueur), Snowlder Toss (4 morts sur le 1er lot, 0 sur le 2e ; 3 535 sur un seul joueur) et Furious Smash (3 morts en un seul cast sur le 1er lot, 0 mort sur le 2e en 29 casts). Dégâts subis surtout : Blizzard (82 k à 85 k/combat).
+- Ce qui fait wiper : non observé (0 wipe). 1er lot : 14 morts sur 15 sont des non-tanks ; la première mort tombe à 80 s, 14 morts sur 15 après 100 s. 2e lot : 16 morts sur 17 sont des non-tanks (1 mort de Rime Slam sur un tank) ; la première mort tombe à 106 s.
 - Meilleur kill (129,1 s, 3 morts) : 75 % de vie à 29 s (44-57 s ailleurs), 50 % à 66 s (76-111 s ailleurs). Il passe par 2 cycles Squall/Smash, les autres par 3 et plus. 8 changements de cible de Rime Slam, contre 0 à 4 ailleurs : le meilleur kill est celui qui a le plus alterné les tanks. **Hypothèse** : l'alternance est liée à la vitesse.
 
 **Timeline**
@@ -140,6 +146,8 @@ Cycle de 51 s à ~35, 86, 137 s : Squall, puis Smash 11 s plus tard, tout le rai
 
 ## Well of Sorrow (encounter 3483)
 
+**PV max** (mesurés sur 18 combats) : Well of Sorrow 1 052 623 · Corrupted Tear 13 887.
+
 ### En bref
 - Les 3 joueurs porteurs de Power Overwhelming (nouveaux porteurs toutes les 30 s dès 14 s) : écartez-vous à plus de 10 m du raid. Les stacks s'accumulent et tuent après environ une minute. Soigneurs : gardez les porteurs en vie.
 - Second tank : tenez les Corrupted Tears de chaque vague (dès 30 s, toutes les 40 s). La 5e vague (vers 190 s) tue le plus : défensif à chaque vague. Finir avant elle est le mieux.
@@ -150,8 +158,8 @@ Cycle de 51 s à ~35, 86, 137 s : Squall, puis Smash 11 s plus tard, tout le rai
 **Un PNJ unique dans les données.** « Well of Sorrow » est un acteur propre (994 événements médians/log) : il lance Power Overwhelming, Hydraulic Press, Merciless Flood, Summon Tears, et a une barre de vie. Le repère de placement n'est donc pas « supposé » (le rapport l'indique ainsi). Le tank se tient à 12,1 m médian (contre 4,5-5 m ailleurs) : l'ennemi est probablement de grande taille. **Hypothèse** : devant/derrière peu fiable.
 
 **Résumé**
-- Ce qui tue : Power Overwhelming (10 morts, 14 à 28 stacks sauf un à 56, 39 à 81 s après la pose), Melee des Corrupted Tear (7 morts), Merciless Flood (5 morts, 3 logs).
-- Ce qui fait wiper : non observé (0 wipe). Les morts de Tear et de Flood sont toutes après 168 s ; les morts de Tear toutes après 191 s, c'est-à-dire la 5e vague (spawn ~192 s).
+- Ce qui tue : Power Overwhelming (10 morts sur le 1er lot, 14 à 28 stacks sauf un à 56, 39 à 81 s après la pose ; 9 sur le 2e lot), Melee des Corrupted Tear (7 morts sur le 1er lot, 2 sur le 2e), Merciless Flood (5 morts sur 3 logs au 1er lot, 3 morts sur 2 logs au 2e).
+- Ce qui fait wiper : non observé (0 wipe). 1er lot : les morts de Tear et de Flood sont toutes après 168 s ; les morts de Tear toutes après 191 s, c'est-à-dire la 5e vague (spawn ~192 s). 2e lot : 1 mort de Tear à 44 s (1re vague, spawn ~31 s) et 1 à 229 s ; 3 morts de Flood à 158 s, 199 s et 212 s.
 - Meilleur kill (187,4 s, 1 mort) : le seul à finir avant la 5e vague de Tears (dans 9 logs sur 10 elle sort). 50 % de vie à 105 s (105 à 135 s ailleurs), 25 % à 153 s (158 à 192 s).
 
 **Timeline**
@@ -165,13 +173,13 @@ Cycle de 51 s à ~35, 86, 137 s : Squall, puis Smash 11 s plus tard, tout le rai
 | Fel Drenched (Tear) | 45,6 s (38,4-51,8) | 15 à 20 s après chaque vague | 0 dégât, 0 débuff dans le log |
 | Curative Spores | 1 à 20 s (8 logs) | — | PNJ d'ambiance, aucun lien trouvé avec Power Overwhelming |
 
-Fenêtre dangereuse : toutes les 30 s un Power Overwhelming ajoute 3 stacks sur 3 joueurs, qui s'ajoutent aux précédents. Tick maximal mesuré : 3 380 (le porteur à 56 stacks). Les 5 morts de Flood tombent toutes après 168 s.
+Fenêtre dangereuse : toutes les 30 s un Power Overwhelming ajoute 3 stacks sur 3 joueurs, qui s'ajoutent aux précédents. Tick maximal mesuré : 3 380 (le porteur à 56 stacks). Les 5 morts de Flood du 1er lot tombent toutes après 168 s ; sur le 2e lot : 158 s, 199 s et 212 s.
 
 **Placement et consignes**
 - Power Overwhelming : tick du porteur + dégâts de 468 médians sur les voisins (779 coups) à 6,9 m médian du porteur (p90 9,6 m, 779 mesures, positions parfois décalées de 4 s). Consigne : les 3 porteurs s'écartent à plus de 10 m du reste du raid. 150 débuffs sur 219 sont retirés avant la fin du combat (durée médiane 53 s, 18 stacks au retrait) ; aucune cause visible (0 dispel, aucun lien avec les soins du log) : **hypothèse** qu'un soin ou un effet de la salle les retire.
 - Porteurs : tanks 44, soigneurs 45, DPS 130 des 219 cibles : choix aléatoire. Un tank porteur est le pire cas (le Press s'ajoute).
 - Hydraulic Press : tank principal seul, jamais échangé (0 à 5 changements de cible sur 9-13 coups). 1 mort.
-- Corrupted Tear : un second tank les tient (115 mêlées sur 131 sur 1 joueur dans un log). 7 morts de Tear, toutes à 191-234 s. Dans le seul log où l'on voit la suite, la mort de ce tank précède 3 morts de Tear (le tank meurt à 175 s, les morts à 192, 197, 206 s) : **hypothèse** que les Tears courent sur le raid sans leur tank. Chaque Tear vit 7 à 41 s.
+- Corrupted Tear : un second tank les tient (115 mêlées sur 131 sur 1 joueur dans un log). 7 morts de Tear au 1er lot, toutes à 191-234 s ; au 2e lot 2 morts de Tear, à 44 s (1re vague) et 229 s. Dans le seul log où l'on voit la suite, la mort de ce tank précède 3 morts de Tear (le tank meurt à 175 s, les morts à 192, 197, 206 s) : **hypothèse** que les Tears courent sur le raid sans leur tank. Chaque Tear vit 7 à 41 s.
 - Merciless Flood : raid, ne se fuit pas (touchés de 10,1 à 35,3 m, 754 mesures). Aucun non-touché.
 - Placement : tanks devant 0-8 m (devant 328-342 dégâts/s en 0-15 m, Hydraulic Press) ; mêlée derrière 8-15 m, 115/s (1 451 s-joueur) ; distance et soigneurs à droite, 25-35 m et 35 m et plus, ~104/s (1 710 et 762 s-joueur). 15-25 m : 160-214/s (Melee) sur toutes les faces.
 
@@ -183,6 +191,8 @@ Fenêtre dangereuse : toutes les 30 s un Power Overwhelming ajoute 3 stacks sur 
 ---
 
 ## Amethrax (encounter 3484)
+
+**PV max** (mesurés sur 20 combats) : Amethrax 857 340.
 
 ### En bref
 - Tanks : alternez sur les 3 Crystal Breaker de chaque cycle (tank A, B, A, dès 41 s). Posez la menace du tank suivant avant que le sortant lâche, sinon le boss tue un non-tank (hypothèse). Cooldown tank dessus.

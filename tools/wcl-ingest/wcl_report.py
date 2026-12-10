@@ -157,16 +157,21 @@ def normalize(event: dict, log: str, actors: dict, abilities: dict, pull: float,
                    if has_pos and isinstance(event.get("facing"), (int, float)) else None),
         "hpPct": (round(100.0 * event.get("hitPoints", 0) / max_hp, 1)
                   if pos_of and isinstance(max_hp, (int, float)) and max_hp > 0 else None),
+        # PV max absolus de l'acteur `posOf` (le boss, sur ses casts).
+        "maxHp": (max_hp if pos_of and isinstance(max_hp, (int, float)) and max_hp > 0
+                  else None),
     }
 
 
-def collect(token, reports, verbose: bool, positions: bool = False):
+def collect(token, reports, verbose: bool, positions: bool = False, player_casts: bool = True):
     """Retourne ([evenements normalises], {log: infos du combat}, [logs en echec],
     {raison: evenements ecartes}).
 
     `positions` : ressources demandees (position, vie) sur les casts ennemis et
     les degats subis, plus les casts des joueurs, seule source reguliere de la
-    position de ceux qui ne sont pas touches. Plus de pages, donc de points."""
+    position de ceux qui ne sont pas touches. Plus de pages, donc de points.
+    `player_casts=False` : positions sans les casts des joueurs, les deux tiers
+    des evenements ; les roles hors tanks restent alors inconnus."""
     events, fights, failed = [], {}, []
     dropped = defaultdict(int)
 
@@ -177,7 +182,7 @@ def collect(token, reports, verbose: bool, positions: bool = False):
                               include_resources=positions)
                + fetch_events(token, code, fight_id, start, end, "Debuffs", "Friendlies")
                + fetch_events(token, code, fight_id, start, end, "Deaths", "Friendlies"))
-        if positions:
+        if positions and player_casts:
             raw += fetch_events(token, code, fight_id, start, end, "Casts", "Friendlies",
                                 include_resources=True)
         return raw
@@ -320,14 +325,18 @@ ROLE_LABELS = {"tank": "tanks", "healer": "soigneurs", "melee": "DPS mele",
                "ranged": "DPS distance"}
 
 
-def enrich(rows, events, fights: dict, npc_id=None):
+def enrich(rows, events, fights: dict, npc_id=None, placement_ok: bool = True):
     """Ajoute aux lignes de sorts l'analyse de strat ; rend (combats, morts,
-    placement du raid sur le meilleur kill, sinon le plus long combat)."""
+    placement du raid sur le meilleur kill, sinon le plus long combat).
+
+    `placement_ok=False` (--positions-lite) : ni distances, ni placement, ni
+    conseil de zone. Sans casts des joueurs, leurs positions ne tiennent que
+    quelques secondes apres un coup recu : les chiffres seraient faux."""
     deaths = wcl_strat.death_rows(events)
     roles = wcl_strat.player_roles(events)
     hit_by_role = wcl_strat.roles_hit(events, roles, npc_id)
     outcomes = wcl_strat.spell_outcomes(events, fights, deaths, npc_id)
-    placement = wcl_strat.spell_placement(events, npc_id)
+    placement = wcl_strat.spell_placement(events, npc_id) if placement_ok else {}
     onsets = wcl_strat.spell_onsets(events, fights, npc_id)
     shares = wcl_strat.hit_share(events, npc_id)
     for row in rows:
@@ -344,6 +353,8 @@ def enrich(rows, events, fights: dict, npc_id=None):
     fight_summary = wcl_strat.fight_rows(events, fights, deaths, npc_id)
     best = [row["log"] for row in fight_summary if row["best"]]
     log = best[0] if best else max(fights, key=lambda key: fights[key]["duration"])
+    if not placement_ok:
+        return fight_summary, deaths, {}, {}
     raid = wcl_strat.raid_placement(events, log, fights[log], roles.get(log, {}))
     advice = wcl_strat.placement_advice(events, fights, raid, rows, npc_id)
     return fight_summary, deaths, raid, advice
@@ -595,9 +606,16 @@ def boss_lines(title: str, rows, fights, level: str, extra=None) -> list:
     return lines
 
 
-def render_markdown(sections, failed, min_logs: int, dropped=None) -> str:
+POSITIONS_LITE_NOTE = (
+    "positions-lite : placement non mesure (sans les casts des joueurs, une position "
+    "ne vit que 5 s apres un coup recu : distances et zones seraient faussees)")
+
+
+def render_markdown(sections, failed, min_logs: int, dropped=None, lite: bool = False) -> str:
     """`sections` : [(titre, lignes de sorts, combats, analyse)], une par boss."""
     head = ["- site : %s" % wcl_api.ACTIVE_SITE]
+    if lite:
+        head.append("- " + POSITIONS_LITE_NOTE)
     if failed:
         head.append("- logs en echec : %d (%s)" % (len(failed), ", ".join(failed)))
     head.append("- sorts listes : vus dans au moins %d log(s)" % min_logs)
@@ -636,8 +654,9 @@ def render_csv(sections) -> str:
     return buffer.getvalue()
 
 
-def render_json(sections, failed, dropped=None) -> str:
+def render_json(sections, failed, dropped=None, lite: bool = False) -> str:
     return json.dumps({"site": wcl_api.ACTIVE_SITE, "failed": failed, "dropped": dropped or {},
+                       "positionsLite": lite,
                        "bosses": [{"title": title, "fights": fights, "spells": rows,
                                    "fightSummary": extra["fights"], "deaths": extra["deaths"],
                                    "placement": extra.get("placement") or {},
@@ -671,9 +690,16 @@ def parse_args(argv=None):
     parser.add_argument("--bundle", metavar="DOSSIER",
                         help="ecrit en une fois rapport.md, rapport.json et evenements.jsonl "
                              "dans ce dossier : la matiere complete d'une analyse de strat")
-    parser.add_argument("--positions", action="store_true",
+    where = parser.add_mutually_exclusive_group()
+    where.add_argument("--positions", action="store_true",
                         help="demande les positions (et la vie) : placement des joueurs par "
                              "sort. Ajoute les casts des joueurs : plus de pages, plus de points")
+    where.add_argument("--positions-lite", action="store_true",
+                        help="positions et vie, sans les casts des joueurs (deux tiers des "
+                             "evenements) : bien moins de points, placement par role perdu")
+    parser.add_argument("--max-points", type=float, metavar="N",
+                        help="ne lance rien si N points API ou plus sont deja depenses "
+                             "cette heure (code de sortie 3)")
     parser.add_argument("--site", default=DEFAULT_SITE,
                         help="site WarcraftLogs qui heberge les rapports (defaut %s). "
                              "Un rapport Classic se lit sur le domaine de son URL." % DEFAULT_SITE)
@@ -690,18 +716,37 @@ def main(argv=None) -> int:
     try:
         for item in args.report:
             parse_report_arg(item)   # format verifie avant toute connexion
+        for item in args.exclude:
+            if parse_report_arg(item)[1] is None:
+                raise WCLError("--exclude %s : numero de combat manquant (CODE:FIGHT)"
+                               % clean_text(item))
         token = connect(args)
+        if args.max_points is not None:
+            info = wcl_api.rate_limit_info(token)
+            if info is None:
+                print("points API illisibles : --max-points non verifie", file=sys.stderr)
+            elif float(info.get("pointsSpentThisHour") or 0) >= args.max_points:
+                print("budget atteint : %s / %s points cette heure (plafond %s), remise a "
+                      "zero dans %s s" % (info.get("pointsSpentThisHour"), info.get("limitPerHour"),
+                                         args.max_points, info.get("pointsResetIn")), file=sys.stderr)
+                return 3
         title, reports = resolve_reports(token, args)
     except WCLError as exc:
         print(exc, file=sys.stderr)
         return 2
+    if not reports and args.encounter:
+        print("aucun nouveau log : le classement n'a pas d'autre kill que les %d exclus"
+              % len(args.exclude or []), file=sys.stderr)
+        return 4
     if not reports:
         print("aucun log a analyser : passe --report CODE[:FIGHT] ou --encounter <id>.",
               file=sys.stderr)
         return 2
 
     print("analyse de %d log(s)..." % len(reports), file=sys.stderr)
-    events, fights, failed, dropped = collect(token, reports, args.verbose, args.positions)
+    events, fights, failed, dropped = collect(token, reports, args.verbose,
+                                              args.positions or args.positions_lite,
+                                              player_casts=not args.positions_lite)
     line = rate_limit_line(token)
     if line:
         print(line, file=sys.stderr)
@@ -734,14 +779,16 @@ def main(argv=None) -> int:
         group_events = [event for event in events if event["log"] in group]
         rows = [row for row in spell_rows(group_events, len(group), args.npc_id)
                 if row["logs"] >= args.min_logs]
-        extra_fights, deaths, raid, advice = enrich(rows, group_events, group, args.npc_id)
+        extra_fights, deaths, raid, advice = enrich(rows, group_events, group, args.npc_id,
+                                                      placement_ok=not args.positions_lite)
         # Le nom de la rencontre (classement) ne vaut que pour un seul boss.
         name = title if title and len(groups) == 1 else next(iter(group.values()))["name"]
         sections.append((name, rows, group, {"fights": extra_fights, "deaths": deaths,
                                              "placement": raid, "advice": advice}))
     if args.bundle:
-        outputs = {"rapport.md": render_markdown(sections, failed, args.min_logs, dropped),
-                   "rapport.json": render_json(sections, failed, dropped)}
+        outputs = {"rapport.md": render_markdown(sections, failed, args.min_logs, dropped,
+                                                   args.positions_lite),
+                   "rapport.json": render_json(sections, failed, dropped, args.positions_lite)}
         for name, content in outputs.items():
             path = Path(args.bundle) / name
             try:
@@ -755,9 +802,9 @@ def main(argv=None) -> int:
     if args.format == "csv":
         text = render_csv(sections)
     elif args.format == "json":
-        text = render_json(sections, failed, dropped)
+        text = render_json(sections, failed, dropped, args.positions_lite)
     else:
-        text = render_markdown(sections, failed, args.min_logs, dropped)
+        text = render_markdown(sections, failed, args.min_logs, dropped, args.positions_lite)
 
     if args.out:
         try:

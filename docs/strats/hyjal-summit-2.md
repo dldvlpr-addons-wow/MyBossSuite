@@ -2,11 +2,13 @@
 
 Source = kills WCL Forever, date 2026-12-10. Raid 20 joueurs, contenu propre à Forever. Méthode : `docs/ANALYSE-STRATS.md` (sections 2 et 3). Matière : `reports/forever-hyjal/<encounterID>/`.
 
-Lecture : **0 wipe dans toutes les données**. Aucun sort ne peut donc être déclaré « évitable » par comparaison kill/wipe ; « ce qui fait wiper » est déduit de ce qui tue pendant les kills. Les temps sont des médianes sur les kills, `[a–b]` = min–max. Ce qui est déduit sans chiffre est marqué **hypothèse**. Les logs ne portent pas d'événement d'interruption : « incantation non terminée » = `begincast` sans `cast` qui suit.
+Lecture : **0 wipe dans les données classées**. Seuls Council of Thorns, Nythus et The Wild King ont des wipes (lot 3, tirés des raids déjà connus) : pour eux, « ce qui fait wiper » compare kills et wipes. Pour les autres boss, aucun sort ne peut être déclaré « évitable » par comparaison kill/wipe ; « ce qui fait wiper » est déduit de ce qui tue pendant les kills. Les temps sont des médianes sur les kills, `[a–b]` = min–max. Ce qui est déduit sans chiffre est marqué **hypothèse**. Les logs ne portent pas d'événement d'interruption : « incantation non terminée » = `begincast` sans `cast` qui suit.
 
 ---
 
 ## Ancient of Decay (encounter 3344)
+
+**PV max** (mesurés sur 20 combats) : Ancient of Decay 1 976 588.
 
 ### En bref
 - Dispellers (maladie ou magie) : retirez Mycosis dès qu'il est posé, toutes les 12 s environ. C'est ce qui tue le plus, surtout après 2 min quand il reste trop longtemps.
@@ -53,6 +55,8 @@ Fenêtres dangereuses : chaque vague de Spore Explosion (32, 83, 135, 186 s) co�
 ---
 
 ## Sylvestris Dusksong (encounter 3340)
+
+**PV max** (mesurés sur 17 combats) : Sylvestris Dusksong 2 829 222 · Stormwraith 2 829 222.
 
 ### En bref
 - Soigneurs : soignez les cibles de Shoot sans arrêt (un tir par seconde environ). Ça tue le plus, et plus le combat dure, plus il y a de morts : finissez vite.
@@ -103,6 +107,8 @@ Phases : P1 Sylvestris seul jusqu'à ~79 % de vie (52–68 s) ; P2 Stormwraith a
 
 ## Council of Thorns (encounter 3347)
 
+**PV max** (mesurés sur 8 combats) : Mave Whisperwind 2 500 575 · Lady Starsong 2 500 575 · Elder Sendariel 2 500 575 · Baelin Ashleaf 2 500 575 · Treant 43 650.
+
 ### En bref
 - Tanks : répartissez-vous sur Baelin Ashleaf, Sendariel et les Treants. La mêlée de Sendariel et des Treants tue le plus (attribution exacte : hypothèse).
 - Tout le raid : à plus de 28 m de Sendariel pendant l'incantation de Hurricane (vers 30 s, puis toutes les 34 s), sinon vous mourez.
@@ -111,11 +117,12 @@ Phases : P1 Sylvestris seul jusqu'à ~79 % de vie (52–68 s) ; P2 Stormwraith a
 - Interrupteurs : coupez Tranquility de Whisperwind, toutes les 20 s (hypothèse).
 
 
-8 kills seulement, 0 wipe, 246–323 s (médiane 288,5 s), 36 morts (1 à 12 par kill), toutes après 180 s. Rencontre à quatre boss (Lady Starsong, Baelin Ashleaf, Elder Sendariel, Mave Whisperwind) plus des Treants. Le rapport n'a pas de vie de boss fiable : pas de phases. **Le repère de placement est supposé (Lady Starsong), les quatre boss sont à 20–68 m les uns des autres : les distances par rôle (tank 36,7 m, DPS distance 49,6 m) ne servent pas de consigne.**
+8 kills seulement (statistiques du lot 1) ; wipes : 4 logs du lot 3, soit 3 combats distincts (deux logs sont le même combat), 280–355 s, 21–22 morts chacun. Kills : 246–323 s (médiane 288,5 s), 36 morts (1 à 12 par kill), toutes après 180 s. Rencontre à quatre boss (Lady Starsong, Baelin Ashleaf, Elder Sendariel, Mave Whisperwind) plus des Treants. Le rapport n'a pas de vie de boss fiable : pas de phases. **Le repère de placement est supposé (Lady Starsong), les quatre boss sont à 20–68 m les uns des autres : les distances par rôle (tank 36,7 m, DPS distance 49,6 m) ne servent pas de consigne.**
 
 **Résumé**
 - Ce qui tue : Melee (15 morts : Sendariel 7, Treants 6, Baelin 2), Hurricane (10), Mass Insect Swarm (5). Dégât principal : Melee (493 324 par log) ; Treants : 695 coups/log.
-- Ce qui ferait wiper : rien (0 wipe). Aucune mort avant 180 s ; la mort arrive quand Hurricane et les Treants s'accumulent.
+- Ce qui ferait wiper (lot 3, 3 wipes distincts, 64 morts, soit 21–22 par wipe contre 1 à 12 par kill) : pas de sort propre aux wipes. Melee reste la 1re cause (36/64, 56 % ; 19/33 dans les 6 kills du lot 3, 58 %), puis Hurricane 9 (14 % ; 4/33 en kill), Maul 8 (12 % ; 1/33 en kill), Starsurge 4, Mass Insect Swarm 4. Les morts sur Baelin Ashleaf (Melee, Maul) font 18/64 (28 %) contre 5/33 (15 %, Rip compris) en kill ; Mave Whisperwind tue 5 joueurs en mêlée, 0 en kill.
+- Effondrement des wipes : première mort à 210 s et 212 s (2 wipes) puis 310 s (1 wipe), par Hurricane (2 wipes) ou Starsurge ; 20 à 21 des 21–22 morts tombent dans les 60 dernières secondes. Aucune mort avant 180 s (kills et wipes). La mort arrive quand Hurricane et les Treants s'accumulent. Le % de vie du boss au wipe n'est pas mesuré (pas de vie de boss dans le rapport).
 - Meilleur kill (246 s) a 8 morts ; le plus propre est le kill à 254 s (1 mort, 12 coups de Hurricane contre 38 à 212 dans les autres). Le kill le plus long (323 s) a 212 coups de Hurricane.
 
 **Timeline** (médianes, boss par boss)
@@ -152,6 +159,8 @@ Phases : P1 Sylvestris seul jusqu'à ~79 % de vie (52–68 s) ; P2 Stormwraith a
 
 ## Nythus the Dreambound (encounter 3348)
 
+**PV max** (mesurés sur 7 combats) : Nythus the Dreambound 3 332 195 · Crushing Bramble 18 333.
+
 ### En bref
 - Joueurs ciblés par Crushing Brambles (5 par vague, dès 30 s puis toutes les 50 s) : tuez l'add ou faites-vous soigner (hypothèse). Les vagues tardives tuent le plus.
 - Soigneurs : soin de raid constant, Rootbound Agony touche tout le monde du pull à la fin.
@@ -160,11 +169,12 @@ Phases : P1 Sylvestris seul jusqu'à ~79 % de vie (52–68 s) ; P2 Stormwraith a
 - Tout le raid : Unstable Dream vers 57 s touche tout le monde pendant 30 s. Soins prêts (hypothèse : phase de chute).
 
 
-6 kills seulement (signal faible, médiane sur 6), 0 wipe, 276–349 s, 24 morts (1 à 8 par kill). Repère fiable (boss nommé).
+6 kills seulement (signal faible, médiane sur 6, lot 1) ; wipes : 6 combats distincts du lot 3, 288–450 s, 19–24 morts chacun. Kills : 276–349 s, 24 morts (1 à 8 par kill). Repère fiable (boss nommé).
 
 **Résumé**
 - Ce qui tue : Crushing Brambles (13 morts), Emerald Lightning (4), Rootbound Agony (3). Rootbound Agony est le plus gros dégât (695 700 par log) : 236 par tick toutes les 2 s sur 20 joueurs, du pull à la mort du boss.
-- Ce qui ferait wiper : rien (0 wipe). Les 13 morts de Brambles se répartissent par vague : 1 à la vague 1 (37 s), 1 à la 2 (99 s), 0 à la 3, 3 à la 4, 2 à la 5, 6 à la 6 (292–304 s) : plus la vague est tardive, plus elle tue.
+- Ce qui ferait wiper (lot 3, 6 wipes, 136 morts, soit 22,7 par wipe contre 5,3 par kill sur 4 kills du lot 3) : Crushing Brambles 51 (38 %), Emerald Lightning 38 (28 %), Rootbound Agony 19 (14 %), Breath of Decay 13 (10 %), Anguished Outburst 5. En kill, Brambles (11/21) et Emerald Lightning (6/21) dominent aussi ; Rootbound Agony, Breath of Decay et Anguished Outburst n'y tuent personne. Écart de quantité : 4 des 6 wipes ont une 1re mort avant 45 s (Emerald Lightning 2, Rootbound Agony 1, Brambles 1), contre 1 kill sur 4 (37 s) ; à 240–269 s (vague 5 de Brambles, 234–241 s) : 31 morts en 6 wipes (5,2 par wipe) contre 3 en 4 kills.
+- Les 13 morts de Brambles (kills du lot 1) se répartissent par vague : 1 à la vague 1 (37 s), 1 à la 2 (99 s), 0 à la 3, 3 à la 4, 2 à la 5, 6 à la 6 (292–304 s) : plus la vague est tardive, plus elle tue.
 - Meilleur kill (276 s, 6 morts) : le plus court, mais pas le plus propre ; le kill le plus long (349 s, 1 mort) a le plus de coups de Brambles (346 contre 216 à 270) et d'Emerald Lightning (52 contre 31–36).
 
 **Timeline**
@@ -179,6 +189,7 @@ Phases : P1 Sylvestris seul jusqu'à ~79 % de vie (52–68 s) ; P2 Stormwraith a
 | 33,3 | Crushing Bramble (5 adds) → Crushing Embrace | 51 s | débuff 3 s, 87 applications/log |
 | 57,0 [52,3–58,4] | Unstable Dream (cast 5 s, begincast 52,0) | une fois | tout le raid, jusqu'à 87 s, 16 coups de Falling vers 59 s |
 | 87,0 [82,3–88,4] | Dreamless Waking | une fois | fin d'Unstable Dream |
+| 297,5 [286–411] (vie du boss ~21 %) | Anguished Outburst | 1,2 s | 1655 par coup, ~2 touchés, 5 morts ; vu dans 6 logs du lot 3, 0 coup dans les 4 kills |
 
 Vagues de Brambles : 30–34, 81–88, 132–137, 183–190, 234–241, 286–291 s (pas de vague pendant 56–86 s). Phases : 0–56 s, 56–87 s (Unstable Dream), 87 s jusqu'à la mort.
 
@@ -198,6 +209,8 @@ Vagues de Brambles : 30–34, 81–88, 132–137, 183–190, 234–241, 286–29
 
 ## Time-Lost Battalion (encounter 3339)
 
+**PV max** (mesurés sur 18 combats) : Basaltus 881 155 · Vaelorian 809 710 · Astraea 714 450 · Druid of the Claw 23 145 · Huntress 18 516 · Dryad 18 516.
+
 ### En bref
 - Joueurs ciblés par Boulder Toss (3 joueurs, dès 58 s) : écartez-vous du groupe dès le début de l'incantation (hypothèse). Ça tue fort.
 - Tout le raid : pour Chaotic Attack (dès 40 s), écartez-vous les uns des autres d'une douzaine de mètres.
@@ -209,7 +222,7 @@ Vagues de Brambles : 30–34, 81–88, 132–137, 183–190, 234–241, 286–29
 10 kills, 0 wipe, 246–356 s (médiane 315 s), 33 morts (1 à 10 par kill). Rencontre en vagues : Vaelorian, Huntress et Archers, Basaltus, Druid of the Claw et Treant Sapling, Astraea, Dryad. Le repère est supposé (Vaelorian, seul acteur positionné) : **les distances sont des hypothèses**.
 
 **Résumé**
-- Ce qui tue : Melee (11 morts, surtout Vaelorian 6), Boulder Toss (9), Chaotic Attack (5), Prismatic Aegis (3).
+- Ce qui tue : Melee (11 morts, surtout Vaelorian 6), Boulder Toss (9), Chaotic Attack (5), Prismatic Aegis (3). Second lot de 10 kills (250–353 s, 1 à 14 morts par kill) : Boulder Toss 14, Prismatic Aegis 13 (dont 10 dans un seul kill, la plupart entre 290 et 305 s), Melee 9 (surtout Basaltus), Chaotic Attack 4.
 - Ce qui ferait wiper : rien (0 wipe) ; les morts tombent dans les tranches 150–179 s (6) et 210–239 s (9), après l'arrivée d'Astraea (110 s) et de Dryad (143 s).
 - Meilleur kill (246 s, 1 mort) : Vaelorian revient le plus tôt (162 s, contre 164–188 s) ; 3 coups de Boulder Toss (11 dans le kill à 10 morts). Un kill à 268 s n'a aucun coup de Chaotic Attack.
 
@@ -228,7 +241,7 @@ Vagues de Brambles : 30–34, 81–88, 132–137, 183–190, 234–241, 286–29
 | 43–63 | Vaelorian | s'arrête (vie 29–58 %) | — | revient à 162–188 s, vie 27–39 % |
 | 42,0 | Basaltus | Melee | 3,0 s | |
 | 47,3 | Basaltus | Curse of the Mountain | 14,6 s | tank, malédiction, dispel 49 sur 116 |
-| 58,4 | Basaltus | Boulder Toss | 21,8 s | 3607, 9 morts (Boulders) |
+| 58,4 | Basaltus | Boulder Toss | 19,4–21,8 s | 3607, 9 morts (Boulders) |
 | 71,2 / 99,2 | Basaltus | Avalanche Wave | 31 s | raid, 537 puis 828, ~20 touchés |
 | 86 | Druid of the Claw, Treant Sapling | Melee, Bear Form 92 | — | 34 et 32 coups/log |
 | 110,9 | Astraea | Phasic Rend (tank) | 8,2 s | 747 ; raid variante 1264 (120 s, 18 s), 1 mort |
@@ -254,19 +267,23 @@ Vagues de Brambles : 30–34, 81–88, 132–137, 183–190, 234–241, 286–29
 
 ## The Wild King (encounter 3349)
 
+**PV max** (mesurés sur 4 combats) : Valdrus Blackthorne 3 981 868 · Wild Spirit 25 317.
+
 ### En bref
-- Interrupteurs : coupez Dreamfall vers 55 s, avant 2,5 s d'incantation (elle dure 3 s). Sinon tout le raid subit des dégâts jusqu'à la fin : c'est la plus grosse source de dégâts.
+- Interrupteurs : coupez Dreamfall vers 55 s (un kill l'a lancée à 91 s : surveillez l'incantation), avant 2,5 s d'incantation (elle dure 3 s). Sinon tout le raid subit des dégâts jusqu'à la fin : c'est la plus grosse source de dégâts.
 - Soigneurs : soin de raid continu sur Dreamfall.
 - Joueurs fixés par un Wild Spirit (dès 150 s, un toutes les 8 s) : éloignez-vous du raid, le Detonate tue.
 - Tanks : défensif sur Cosmic Wrath, Chain Lightning et Dire Laceration. Rotation à deux tanks (hypothèse).
 - Dispellers poison : retirez Malignancy (dès 36 s, toutes les 20 s).
 
 
-**3 kills seulement** (402, 496 et 528 s, 18 morts : 5, 1 et 12) : tous les chiffres sont des signaux, pas des médianes. Repère supposé mais correct (Valdrus Blackthorne, le boss).
+**3 kills seulement** (402, 496 et 528 s, 18 morts : 5, 1 et 12) : tous les chiffres sont des signaux, pas des médianes. Wipes : 6 combats distincts du lot 3 (8 logs, deux paires sont le même combat), 368–702 s, 19–26 morts chacun. Repère supposé mais correct (Valdrus Blackthorne, le boss).
 
 **Résumé**
 - Ce qui tue : Chain Lightning (4 morts), Detonate (3), Dire Laceration (3), Dreamfall (3). Dreamfall est la plus grosse source de dégâts (857 597 par log, 323 par tick toutes les 2 s sur 20 joueurs, jusqu'à la fin).
-- Ce qui ferait wiper : rien (0 wipe). Toutes les morts tombent après 240 s.
+- Ce qui ferait wiper (lot 3, 6 wipes distincts, 135 morts, soit 22,5 par wipe ; les 2 kills du lot 3 : 1 mort et 0) : Detonate 39 (29 %), Melee 33 (24 %, dont 15 par des Wild Spirits), Dreamfall 18 (13 %, 4 wipes), Chain Lightning 17 (13 %), Dire Laceration 11, Malignancy 11. Detonate : 11,9 coups par wipe, 0 coup dans les 2 kills du lot 3 (dont le kill à 509 s, 0 mort) ; Detonate et Melee des Wild Spirits font 54/135 (40 %) des morts des wipes.
+- Effondrement des wipes : 5 wipes sur 6 ont leur 1re mort entre 285 et 534 s (une à 99 s, par Cosmic Wrath) ; 16 à 22 des 19–26 morts tombent dans les 60 dernières secondes. Le % de vie du boss au wipe n'est pas mesuré.
+- Kills du lot 1 : toutes les morts tombent après 240 s.
 - Meilleur kill (402 s, 5 morts) : le plus court. Le kill de 496 s n'a pas de Dreamfall (0 coup contre 3427 et 4582), 1 mort et 684 k de dégâts subis (contre 1,56 M et 2,17 M) : l'incantation de 3,0 s (begincast 56,9 s) a été coupée à +2,5 s (Earth Shock) ; dans le log à 402 s, le même sort lancé à +2,9 s n'a pas suffi (**hypothèse** : une seule observation).
 
 **Timeline**
@@ -274,15 +291,17 @@ Vagues de Brambles : 30–34, 81–88, 132–137, 183–190, 234–241, 286–29
 | t (s) | sort | cadence | chiffres |
 |---|---|---|---|
 | 2,0 | Cosmic Wrath (tank) | 2,4 s | 4280, 15 coups/log, 100 % tank |
-| 23 | forme : Spider ou Thunder Lizard | change toutes les 37–45 s | formes aux logs : 23, 60, 105, 143, 188, 224 s |
+| 23 | forme : Spider ou Thunder Lizard | change toutes les 37–45 s | formes aux logs : 23, 60, 105, 143, 188, 224 s ; l'ordre varie : un kill ouvre en Thunder Lizard (Chain Lightning dès 31 s, Spider à 60 s, Malignancy dès 70 s) |
 | 36,2 | Malignancy (forme Spider) | 20,7 s | poison, 1023, ~19 touchés, dispel Cleanse 65, Abolish Poison 44, Cure Toxins 12, 1 mort |
-| 54,5 → 57,4 | Dreamfall (begincast 3,0 s) | une fois | débuff sur le raid jusqu'à la fin (médiane 256 s) |
+| 54,5 → 57,4 (un kill : begincast 90,6 → cast 93,6) | Dreamfall (begincast 3,0 s) | une fois | débuff sur le raid jusqu'à la fin (médiane 256 s) |
 | 68,8 | Chain Lightning (forme Thunder Lizard) | 13,4 s | 2845, tank (57 coups sur 61), ~3 touchés, 4 morts |
 | 74,5 | Savage Slam (Thunder Lizard) | 11,0 s | 1855, 3,7 touchés |
 | 139,7 [139–140] | Convoke the Spirits (vie ~63 %) | une fois | Wild Spirits dès 150 s, un toutes les ~8 s (32 à 48 par log) |
 | 151,1 | Fixate (Wild Spirit) | 7,8 s | 17,9 s médiane, Detonate 4283 : 3 morts (2 logs), 0 dans le kill sans Detonate |
 | 143–188 | forme Dread Raven | — | Dire Laceration dès 118–203 s, 647 par tick, tank, débuff 30 s, 3 morts ; Dreadful Screech 44,9 s |
 | 219 [189–233] | Wild Form puis Assimilation (vie ~45 %) | une fois | à partir de là, Malignancy, Chain Lightning et Dire Laceration en même temps |
+
+Lot 3 (10 logs) : Dread Raven Form, 1er cast médian 41,6 s [23–188], puis toutes les 119 s ; Dire Laceration, 1er cast médian 51,9 s [34–203] : Dread Raven n'est pas toujours une forme tardive, l'ordre des formes varie (**hypothèse** : rotation des trois formes).
 
 Phases : P1 formes Spider/Thunder Lizard (0–~140 s) ; Convoke ~140 s (Wild Spirits) ; P3 Dread Raven ; Wild Form ~219 s (vie ~45 %) jusqu'à la mort (toutes les formes ensemble).
 

@@ -4,6 +4,8 @@ Source : 10 kills WarcraftLogs Forever par boss (0 wipe), date 2026-12-10. Raid 
 
 ## Bandalar, Summit Guardian (encounter 3337)
 
+**PV max** (mesurés sur 20 combats) : Bandalar, Summit Guardian 1 881 385.
+
 ### En bref
 - Les 3 joueurs marqués par Heaven's Wrath (dès 50 s environ, puis chaque minute) : éloignez-vous à 11 m de tout le monde dès la marque, l'explosion tue ceux qui sont collés (un marqué isolé ne touche que 3 joueurs).
 - DPS : AoE sur les Treants dès leur arrivée (vers 20 s, 1 min 20 et 2 min 20), ils tuent surtout en fin de combat.
@@ -45,6 +47,8 @@ Fenêtre dangereuse : 49–58 s (puis +60,7 s et +121,4 s). Roots à 49,0 s, mar
 
 ## Old Gloomlurker (encounter 3338)
 
+**PV max** (mesurés sur 20 combats) : Old Gloomlurker 1 428 900 · Mist-Forgotten Horror 75 078.
+
 ### En bref
 - DPS : un groupe de 5 bascule sur chaque Mist-Forgotten Horror dès son apparition (vers 30 s, 1 min 20, 2 min, 2 min 45) et le tue en moins de 30 s ; Writhing Agony touche tout le raid toutes les 2 s et ne s'évite pas. Tuer les Horror vaut plus que la vitesse.
 - Soigneurs : soin de raid constant dès 30 s ; le pire arrive après 2 min, quand 2 ou 3 Horror vivent.
@@ -64,7 +68,7 @@ Fenêtre dangereuse : 49–58 s (puis +60,7 s et +121,4 s). Roots à 49,0 s, mar
 | 17,0 s puis /18,2 s | Gruesome Wail | 1 400 par coup (médiane), 20 joueurs touchés (médiane 20, max 20), 7,2 casts par combat | 15,8–19,4 s, σ 5,4 s |
 | 33,3 s puis /43,7 s | Beseech the Mists | invoque 1 Mist-Forgotten Horror par cast (33,3 / 77,1 / 120,8 / 164 s), cadence très stable | 33,3–33,4 s |
 | 33,3 s puis /43,7 s | Writhing Agony | chaque Horror vivant tique toutes les 2,0 s sur les 20 joueurs : 250 à 310 par tick et par Horror | 33,3–33,4 s |
-| 35,2 s puis /35,2 s | Mournful Blow | 2 969 par coup (médiane, 4 159 max) sur le tank, 3,7 par combat | 35,1–36,4 s |
+| 35,2 s puis /35,2 s | Mournful Blow | 2 969 par coup (médiane du premier lot, 4 159 max ; moyenne 2 285 sur le premier lot et 1 661 sur le second) sur le tank, 3,7 par combat | 35,1–36,4 s |
 | 55,8 s (médiane, 8 combats) | Renewing Fog | lancé par le boss sur un Horror, 13 casts sur 10 combats : **hypothèse** soin ou protection du Horror | 33,3–120,8 s |
 
 Foglurker (add, 7 combats sur 10) : arrive à 5,5 s en médiane, vit tout le combat, 36 696 dégâts par combat, 363 coups répartis sur 19 joueurs, 3 morts.
@@ -85,8 +89,10 @@ Fenêtre dangereuse : tout ce qui suit 77 s, car 2 Horror vivants ou plus ajoute
 
 ## Gharalis the Abyssal (encounter 3345)
 
+**PV max** (mesurés sur 19 combats) : Gharalis the Abyssal 600 138 · Kathris 619 190.
+
 ### En bref
-- Tout le raid : tuez Gharalis avant 1 min 25 (hypothèse), sinon Unstable Possession lui rend sa vie et le combat dure environ 1 min de plus.
+- Tout le raid : tuez Gharalis avant 1 min 25 à 1 min 30 (hypothèse), sinon Unstable Possession lui rend sa vie et le combat dure environ 1 min de plus.
 - Soigneurs et raid : défensif avant chaque Boiling Scream (vers 14 s, 50 s, 1 min 30 et 2 min), DoT de raid qui ne s'évite pas ; les morts s'accumulent après 2 min.
 - Tank : swap sur Vicious Bite (vers 20 s, puis toutes les 22 s) (hypothèse), 3 morts à cause de ce sort.
 - Tout le raid : ne vous groupez pas sur la cible de Rotting Spit (hypothèse), il touche ceux qui sont autour.
@@ -97,7 +103,7 @@ Le combat réunit deux acteurs : Gharalis the Abyssal (barre de vie principale) 
 **Résumé**
 - Ce qui tue : la mêlée du second PNJ Kathris et de Gharalis (7 morts, dont 6 de Kathris, 5 d'entre elles entre 28 et 64 s), Boiling Scream (5 morts, 4 après 124 s), Rotting Spit (3) et Vicious Bite (3, tank ou joueur ciblé).
 - Ce qui fait wiper : rien ne le montre, 0 wipe. Les morts sont étalées (0 à 5 par combat) et se concentrent dans la seconde barre de vie (8 morts sur 20 entre 120 et 149 s, dont 4 de Boiling Scream).
-- Meilleur kill (93,3 s, 1 mort) : le seul à finir avant le sort Unstable Possession (premier cast observé dans les 9 autres : 84,8 s, médiane 90,8 s, max 98,9 s). Dans ces 9 combats, la vie de Gharalis revient à 75–100 % dans les 3 s qui suivent le cast (95 % ou plus dans 7 cas sur 9) et le combat dure 158–176 s. Dans le meilleur kill, le dernier événement de Gharalis est à 76,7 s. **Hypothèse** : un kill de Gharalis avant 85 s évite la seconde barre (1 seul kill, donc un seul exemple).
+- Meilleur kill (93,3 s, 1 mort) : le seul de son lot à finir avant le sort Unstable Possession (premier cast observé dans les 9 autres : 84,8 s, médiane 90,8 s, max 98,9 s). Le second lot a aussi un kill sans Possession (104,3 s de combat, 1 mort, dernier événement de Gharalis à 86,9 s) alors que Possession y est lancé entre 84,5 s et 100,9 s dans les 9 autres : le seuil n'est pas strictement 85 s. Dans ces 9 combats, la vie de Gharalis revient à 75–100 % dans les 3 s qui suivent le cast (95 % ou plus dans 7 cas sur 9) et le combat dure 158–176 s. Dans le meilleur kill, le dernier événement de Gharalis est à 76,7 s. **Hypothèse** : un kill de Gharalis avant 85 à 90 s évite la seconde barre (2 kills sur 20 en sont la preuve).
 
 **Timeline**
 
@@ -109,7 +115,7 @@ Le combat réunit deux acteurs : Gharalis the Abyssal (barre de vie principale) 
 | 14,3 s puis /19,4 s | Reeking Miasma | 3 joueurs touchés par cast (max 3), debuff de 5,7 s en médiane, aucun dégât, s'arrête vers 16 % | 14,2–14,6 s |
 | 20,5 s puis /21,8 s | Vicious Bite | 553 par coup sur le tank, debuff de 20,0 s, s'arrête vers 28 % | 20,2–20,8 s |
 | 34,7 s puis /5,5 s | Rotting Spit (1263738) | petits coups 784, 3 touchés, 9 debuffs par combat (0,8 s en médiane) | 16,7–122,4 s |
-| 84,8–98,9 s | Unstable Possession | 1 cast par combat (9 combats sur 10) ; vie du boss de 0–12 % à 75–100 % dans les 3 s | 84,8–98,9 s |
+| 84,5–100,9 s | Unstable Possession | 1 cast par combat (18 combats sur 20) ; vie du boss de 0–12 % à 75–100 % dans les 3 s | 84,5–100,9 s |
 | 83,6–164,8 s | Piercing Wail (Kathris) | 20 joueurs debuff 8,0 s (188 debuffs sur 10 combats), 1 cast | 83,6–164,8 s |
 
 La vie de Gharalis passe sous 20 % vers 47 s (médiane) ; elle passe sous 10 % entre 21 s et 59 s dans 9 combats, à 122 s dans le dernier.
@@ -128,6 +134,8 @@ Fenêtre dangereuse : 90–100 s (Possession + Boiling Scream du 3e cycle à 90,
 - Défensifs : raid avant le coup initial de Boiling Scream (890) à 14,0 s, 50,6 s, 90,9 s, 123,6 s ; tank sur Vicious Bite (20,5 s puis /21,8 s).
 
 ## Kathris the Haunted (encounter 3346)
+
+**PV max** (mesurés sur 19 combats) : Kathris 4 488 750 · Fragmented Soul 34 023.
 
 ### En bref
 - DPS : tuez chaque vague de Fragmented Soul en moins de 20 s après sa naissance (vers 50 s, 1 min 50 et 2 min 50) ; une vague qui survit lance Malady, un DoT de raid qui a tué jusqu'à 14 joueurs en 1 s.
@@ -169,6 +177,8 @@ Les 3 Soul Tether définissent 3 vagues d'âmes (environ 50 s, 110 s, 170 s). Ma
 - Défensifs : Tortured Mind (15,8 s puis /69,6 s : 7 joueurs, 1 700 par coup), Haunt, et la fenêtre 20 s après chaque Birth.
 
 ## Anara Chillwind (encounter 3341)
+
+**PV max** (mesurés sur 18 combats) : Anara Chillwind 1 606 846.
 
 ### En bref
 - Tout le raid : tuez le boss avant 2 min 20 ; Singularity démarre à heure fixe, touche 19 joueurs sur 20 toutes les 1,5 s et ne s'évite pas, 80 morts sur 94 viennent après.
@@ -222,6 +232,8 @@ Fenêtre dangereuse : 16–19 s (Venting + Starfall + Expulsion), 65–75 s (Cas
 
 ## Elder Minderel (encounter 3342)
 
+**PV max** (mesurés sur 17 combats) : Elder Minderel 1 586 079 · Huntress Sylandris 314 358 · Huntress Aelandra 314 358.
+
 ### En bref
 - Soigneurs : défensifs de raid sur chaque Moonfire (toutes les 23 s en phase 2, 7 joueurs touchés pour environ 7 000 chacun), il ne s'évite pas et ne se dispel presque pas.
 - Dispels : après chaque Prismatic Affliction, Bloom d'abord (DoT fort, jusqu'à 30 s), puis Wither, puis Enfeeble.
@@ -269,8 +281,10 @@ Fenêtre dangereuse : chaque Moonfire (+0 s, 3 s, 6 s, 9 s, 12 s de ticks sur 7 
 
 ## Tracker Stillwind (encounter 3343)
 
+**PV max** (mesurés sur 18 combats) : Tracker Stillwind 2 305 292.
+
 ### En bref
-- Tout le raid : Enrage tombe entre 3 et 3 min 40 sans repère fixe, et le raid meurt après ; DPS à fond, le kill doit suivre en 30 à 40 s.
+- Tout le raid : Enrage tombe entre 2 min 55 et 3 min 55 sans repère fixe, et le raid meurt après ; DPS à fond, le kill doit suivre en 30 à 40 s.
 - Soigneurs : soins dédiés aux 6 joueurs visés par Serrated Barb (vers 11 s, puis toutes les 30 s), environ 8 700 chacun sur 15 s ; les joueurs visés prennent un défensif perso.
 - DPS distance : tenez-vous à 7 m du joueur visé par Freezing Arrow, et à plus de 8 m les uns des autres pour Multi-Shot (hypothèse).
 - Tout le raid : contournez les pièges de Freezing Trap à partir de 70 s ; Howling Wind juste avant pourrait pousser dans les pièges (hypothèse).
@@ -279,8 +293,8 @@ Fenêtre dangereuse : chaque Moonfire (+0 s, 3 s, 6 s, 9 s, 12 s de ticks sur 7 
 
 **Résumé**
 - Ce qui tue : Serrated Barb (19 morts, première source de dégâts : 326 k par combat), Biting Chill (7), Burning Blade (6), Multi-Shot (5) et la mêlée (4). Les morts sont en fin de combat : 37 sur 50 tombent après 180 s (12 entre 180 et 209 s, 8 entre 210 et 239 s, 15 entre 240 et 269 s, 2 après 270 s) ; 9 entre 90 et 119 s.
-- Ce qui fait wiper : 0 wipe, mais la phase qui suit Enrage (cast unique entre 175 et 224 s) est celle où le raid meurt. Le kill se termine 30 à 38 s après Enrage dans 8 combats sur 10 (0 à 4 morts) ; il se termine 47 s et 52 s après Enrage dans les deux autres (12 et 19 morts).
-- Meilleur kill (204,8 s, 0 mort) : Enrage à 175 s, kill 30 s plus tard, le plus court des 10. Aucun autre kill n'est sans mort. Enrage n'est ni à heure fixe (175–224 s) ni à un seuil de vie fixe (boss à 3,7 à 98 % de vie au cast) : **hypothèse** un déclencheur lié à autre chose, non identifié.
+- Ce qui fait wiper : 0 wipe, mais la phase qui suit Enrage (cast unique entre 175 et 236 s) est celle où le raid meurt. Le kill se termine 30 à 38 s après Enrage dans 17 combats sur 20 (0 à 8 morts) ; il se termine 47 s et 52 s après Enrage dans deux autres du premier lot (12 et 19 morts) et 47 s après dans un du second (8 morts).
+- Meilleur kill (204,8 s, 0 mort) : Enrage à 175 s, kill 30 s plus tard, le plus court des 10. Aucun autre kill n'est sans mort. Enrage n'est ni à heure fixe (175–236 s sur 20 kills) ni à un seuil de vie fixe (boss à 3,7 à 98 % de vie au cast) : **hypothèse** un déclencheur lié à autre chose, non identifié.
 
 **Timeline (médiane du premier cast, min–max)**
 
@@ -298,7 +312,7 @@ Fenêtre dangereuse : chaque Moonfire (+0 s, 3 s, 6 s, 9 s, 12 s de ticks sur 7 
 | 59,9 s puis /29,2 s | Howling Wind | cast de 3,0 s (56,9 s de début), 4,4 casts ; crée 4 instances d'un PNJ « Wind » (effet inconnu, **hypothèse** : poussée) | 59,1–60,1 s |
 | 61,8 s puis /24,3 s | Pierce Armor | sur le tank, debuff 15,0 s, 271 par coup ; s'arrête vers 23 % de vie ; alterne 2 tanks dans le combat à 205 s (62 s, 83 s, 153 s, 174 s) | 60,9–62,7 s |
 | 70,0 s puis /1,9 s | Freezing Trap (zone) | 5,5 pièges par combat, 169 par tick sur 1 joueur (médiane), jusqu'à 16 ; coup de déclenchement 1 933 sur 1 joueur, 4 morts | 58,9–159,3 s |
-| 175–224 s | Enrage | cast unique | 175,2–223,9 s |
+| 175–236 s | Enrage | cast unique | 175,2–236,3 s |
 
 Phases : posture feu 0–46 s, froid 46–92 s, feu 92–138 s, froid 138–184 s, feu 184–230 s ; cette alternance est régulière à 0,1 s près dans les 10 combats. Le rapport propose aussi des seuils de vie (77 % à 54 s : Freezing Arrow, Pierce Armor, Freezing Trap), qui coïncident avec le cycle de postures **hypothèse**.
 Fenêtre dangereuse : 70–110 s (Freezing Trap + Serrated Barb à 71,0 s et 91,6 s + Multi-Shot), puis après Enrage, où Serrated Barb se répète toutes les 20,7 s.

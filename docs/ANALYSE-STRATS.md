@@ -16,6 +16,12 @@ lit boss par boss et en tire une strat.
   éviter. Plusieurs soirs : répéter `--report`.
 - `--positions` : placement des joueurs. Plus de requêtes (casts des joueurs),
   donc plus de points d'API ; tout est mis en cache, la relance est gratuite.
+- Lot supplémentaire d'un boss déjà analysé : `--encounter <id> --exclude CODE:FIGHT`
+  (répétable, les combats déjà lus) avec `--positions-lite`. Ce mode garde les
+  positions mais pas les casts des joueurs (deux tiers des événements, donc des
+  points) : timeline, morts et dégâts restent justes, le placement n'est pas
+  mesuré et le rapport le dit. `--max-points N` refuse de lancer si N points
+  sont déjà dépensés dans l'heure (code de sortie 3).
 - Sortie dans `reports/<CODE>/` (non versionné, il contient des noms de
   joueurs) :
   - `rapport.md` : lisible, une section par boss ;

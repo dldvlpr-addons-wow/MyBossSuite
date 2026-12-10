@@ -427,6 +427,8 @@ try:
     ok(kwargs.get("cached") is False, "classement jamais relu depuis le cache en ligne")
     ok(wcl_api.discover_reports("t", 1084, 2, None)[1] == [("A", 1), ("B", 2)],
        "top : les premiers du classement")
+    ok(wcl_api.discover_reports("t", 1084, 2, None, exclude={("A", 1)})[1] == [("B", 2), ("C", 3)],
+       "exclude : un combat deja analyse n'est jamais repris")
 finally:
     wcl_api.graphql = saved_graphql
 
@@ -1025,6 +1027,22 @@ ns.BossTimerEncounter[77] = 2
     finally:
         validate_data.DATA_ROOT = saved_root
     ok(code == 1 and "aucune data" in err, "aucune data trouvee : echec, pas un faux vert")
+
+# --positions-lite : positions demandees, casts des joueurs jamais telecharges.
+saved = (wcl_report.fetch_events, wcl_report.iter_fights)
+requested = []
+wcl_report.fetch_events = lambda token, code, fight, start, end, data_type, hostility="Enemies", **k: \
+    requested.append((data_type, hostility, k.get("include_resources", False))) or []
+wcl_report.iter_fights = lambda token, reports, fetch: iter(fetch("c", 1, 0, 1000) and [])
+try:
+    wcl_report.collect("t", [("c", 1)], False, True, player_casts=False)
+    ok(("Casts", "Friendlies", True) not in requested and ("Casts", "Enemies", True) in requested,
+       "positions-lite : positions sur les casts ennemis, aucun cast joueur")
+    requested.clear()
+    wcl_report.collect("t", [("c", 1)], False, True)
+    ok(("Casts", "Friendlies", True) in requested, "positions : casts joueurs demandes")
+finally:
+    wcl_report.fetch_events, wcl_report.iter_fights = saved
 
 print()
 print(f"{passed} ok, {failed} echec(s)")
