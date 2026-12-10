@@ -619,10 +619,18 @@ with tempfile.TemporaryDirectory() as tmp:
     roles = wcl_strat.player_roles(raid)["P"]
     ok(roles == {"Tank": "tank", "Priest": "healer", "Rogue": "dps", "Mage": "dps"},
        "roles deduits : tank par la melee recue, soigneur par ses cibles")
+    swarm = ["W%d" % i for i in range(8)]
     whelps = [ev(t=second, source="Whelp", sourceNpc=70, target=name, targetIsPlayer=True)
-              for second in range(0, 11) for name in ("Rogue", "Mage") for _ in range(6)]
-    ok(wcl_strat.player_roles(raid + whelps)["P"]["Tank"] == "tank",
-       "tank : cible principale de la melee du boss, meme noye sous la melee des adds")
+              for second in range(0, 9) for name in swarm]
+    guard = [ev(t=second, source="Guard", sourceNpc=80, target="Priest", targetIsPlayer=True)
+             for second in range(0, 6)]
+    expected = {"Tank": "tank", "Priest": "healer", "Rogue": "dps", "Mage": "dps",
+                **{name: "dps" for name in swarm}}
+    ok(wcl_strat.player_roles(raid + whelps + guard)["P"]["Tank"] == "dps",
+       "sans le boss du log, la melee des adds dilue le tank (cas corrige ci-dessous)")
+    ok(wcl_strat.player_roles(raid + whelps + guard, {"P": {"name": "Boss"}})["P"] == expected,
+       "tank : cible principale de la melee du boss, meme noye sous la melee des adds ; "
+       "les victimes des adds gardent leur role")
     ok(wcl_strat.boss_of(raid, "P", "Rencontre") == ("Boss", None, True),
        "boss : l'ennemi qui frappe, jamais un allie ; suppose sans acteur au nom du combat")
     ok(wcl_strat.boss_of(raid, "P", "Boss") == ("Boss", None, False),

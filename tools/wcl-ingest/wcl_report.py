@@ -333,7 +333,7 @@ def enrich(rows, events, fights: dict, npc_id=None, placement_ok: bool = True):
     conseil de zone. Sans casts des joueurs, leurs positions ne tiennent que
     quelques secondes apres un coup recu : les chiffres seraient faux."""
     deaths = wcl_strat.death_rows(events)
-    roles = wcl_strat.player_roles(events)
+    roles = wcl_strat.player_roles(events, fights)
     hit_by_role = wcl_strat.roles_hit(events, roles, npc_id)
     outcomes = wcl_strat.spell_outcomes(events, fights, deaths, npc_id)
     placement = wcl_strat.spell_placement(events, npc_id) if placement_ok else {}
